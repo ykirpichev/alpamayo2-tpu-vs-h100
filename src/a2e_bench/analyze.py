@@ -1094,6 +1094,330 @@ def plot_results(results: list[dict], out_dir: Path) -> None:
         _plot_cross_task_comparison(by_task, out_dir)
 
 
+def plot_io_examples(out_dir: Path) -> None:
+    """Render concrete Input & Output example figures directly from the procedural Robotics and 6-Cam AV datasets."""
+    import math
+    import tempfile
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.gridspec as gridspec
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    from a2e_bench.av.dataset import (
+        AV6CamSampleDataset,
+        TIME_STEP_S,
+        generate_av_dataset,
+    )
+    from a2e_bench.dataset import (
+        RoboticsSampleDataset,
+        generate_prepared_dataset,
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+
+        # ------------------------------------------------------------------
+        # 1. 1-Camera Robotics I/O Example (Episode synth_0001, gentle left)
+        # ------------------------------------------------------------------
+        rob_dir = generate_prepared_dataset(td_path / "rob", num_episodes=2, rows_per_episode=24, seed=43)
+        rob_ds = RoboticsSampleDataset(rob_dir, last_row_extra_copies=5, full_history_only=True)
+        # Episode 1 starts at sample index 22 (17 full-history rows + 5 stop copies for episode 0)
+        sample_rob = rob_ds[22]
+        frames_rob = sample_rob["frames"]  # 8 RGB uint8 arrays (720, 1280, 3)
+        wp = np.asarray(sample_rob["waypoints"], dtype=np.float64)  # (8, 3): [fwd_m, left_m, yaw_rad]
+        goal_rob = str(sample_rob["goal"])
+
+        fig = plt.figure(figsize=(13.8, 5.6), facecolor="#fbf8f2")
+        outer = gridspec.GridSpec(1, 2, width_ratios=[1.42, 1.0], wspace=0.22, left=0.03, right=0.97, top=0.84, bottom=0.14)
+
+        # Left: 2x4 grid of the 8-frame history strip
+        left_gs = gridspec.GridSpecFromSubplotSpec(2, 4, subplot_spec=outer[0], hspace=0.05, wspace=0.07)
+        for i in range(8):
+            ax_img = fig.add_subplot(left_gs[i // 4, i % 4])
+            ax_img.imshow(frames_rob[i])
+            lbl = f"t{i - 7}" if i < 7 else "t0 (now)"
+            ax_img.set_title(lbl, fontsize=8.5, fontweight="bold" if i == 7 else "normal", color="#0f6b4c" if i == 7 else "#333333", pad=3)
+            ax_img.set_xticks([])
+            ax_img.set_yticks([])
+            for sp in ax_img.spines.values():
+                sp.set_edgecolor("#0f6b4c" if i == 7 else "#c5baa4")
+                sp.set_linewidth(1.8 if i == 7 else 0.8)
+
+        fig.text(
+            0.31,
+            0.88,
+            "INPUT · 8-Frame Front-Camera History (1280×720 RGB)",
+            ha="center",
+            fontsize=10.2,
+            fontweight="bold",
+            color="#1a1815",
+        )
+        fig.text(
+            0.31,
+            0.055,
+            f'Instruction: "{goal_rob}"\n'
+            "Visual budget: 1 cam × 8 frames → 1,233 visual tokens (4,932 patches)  ·  Static pad_to_len L = 1,408",
+            ha="center",
+            va="center",
+            fontsize=8.6,
+            color="#433e36",
+            bbox={"boxstyle": "round,pad=0.45", "facecolor": "#f3efe6", "edgecolor": "#c5baa4", "linewidth": 0.9},
+        )
+
+        # Right: Bird's-eye top-down ego-frame plot (+Forward UP, +Left to the LEFT)
+        ax_wp = fig.add_subplot(outer[1], facecolor="#ffffff")
+        fwd = np.concatenate([[0.0], wp[:, 0]])
+        left = np.concatenate([[0.0], wp[:, 1]])
+        ax_wp.plot(left, fwd, color="#0f6b4c", linewidth=2.4, zorder=3, label="8-step waypoint target")
+        ax_wp.scatter(wp[:, 1], wp[:, 0], color="#0f6b4c", s=46, zorder=4, edgecolors="#ffffff", linewidth=0.8)
+        ax_wp.scatter([0.0], [0.0], color="#1a1815", marker="^", s=95, zorder=5, label="Ego robot @ t=0")
+
+        # Heading arrows at each waypoint
+        arrow_len = 0.13
+        u_left = np.sin(wp[:, 2]) * arrow_len
+        v_fwd = np.cos(wp[:, 2]) * arrow_len
+        ax_wp.quiver(
+            wp[:, 1],
+            wp[:, 0],
+            u_left,
+            v_fwd,
+            angles="xy",
+            scale_units="xy",
+            scale=1.0,
+            color="#b85c28",
+            width=0.008,
+            headwidth=3.6,
+            zorder=5,
+            label="Target heading (yaw_rad)",
+        )
+
+        annot_pos = {
+            0: (-0.06, 0.17),
+            3: (-0.04, 0.78),
+            7: (0.72, 1.18),
+        }
+        for k, (tx, ty) in annot_pos.items():
+            deg = math.degrees(wp[k, 2])
+            ax_wp.annotate(
+                f"k={k+1}: ({wp[k,0]:.2f}m, {wp[k,1]:+.2f}m, {deg:+.1f}°)",
+                xy=(wp[k, 1], wp[k, 0]),
+                xytext=(tx, ty),
+                fontsize=7.6,
+                color="#1a1815",
+                ha="left",
+                arrowprops={"arrowstyle": "->", "color": "#686155", "lw": 0.85} if k == 7 else None,
+                bbox={"boxstyle": "round,pad=0.22", "facecolor": "#fbf8f2", "edgecolor": "#dcd4c3", "alpha": 0.94},
+            )
+
+        ax_wp.set_xlim(0.78, -0.62)  # +Left is to the LEFT
+        ax_wp.set_ylim(-0.15, 1.85)
+        ax_wp.axvline(0.0, color="#dcd4c3", linestyle=":", linewidth=1.0)
+        ax_wp.axhline(0.0, color="#dcd4c3", linestyle=":", linewidth=1.0)
+        ax_wp.set_xlabel("Lateral Position in Ego Frame (m)   ← Left (+y)  |  Right (−y) →", fontsize=8.4)
+        ax_wp.set_ylabel("Forward Position in Ego Frame (m, +x)", fontsize=8.6)
+        ax_wp.set_title("TARGET · 8 Body-Frame Waypoints [fwd, left, yaw]", fontsize=10.2, fontweight="bold", pad=10)
+        ax_wp.grid(True, alpha=0.3, linestyle="--")
+        ax_wp.spines["top"].set_visible(False)
+        ax_wp.spines["right"].set_visible(False)
+        ax_wp.legend(loc="upper right", fontsize=7.6, frameon=True)
+        ax_wp.text(
+            0.03,
+            0.04,
+            "Stop-frame target (row=23, 5× oversampled):\nAll 8 waypoints = [0.00, 0.00, 0.00]\nLoss: Flow-Matching MSE (FP32) on (8, 3)",
+            transform=ax_wp.transAxes,
+            fontsize=7.6,
+            va="bottom",
+            ha="left",
+            color="#433e36",
+            bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f8ece4", "edgecolor": "#e4bfa8", "linewidth": 0.8},
+        )
+
+        fig.suptitle(
+            "1-Camera Robotics Input & Target Example — nvidia/Alpamayo2-Edge-Robotics (Episode synth_0001)",
+            fontsize=12.0,
+            fontweight="bold",
+            color="#1a1815",
+            y=0.96,
+        )
+        fig.savefig(out_dir / "example_robotics_io.png", dpi=160, facecolor=fig.get_facecolor())
+        plt.close(fig)
+
+        # ------------------------------------------------------------------
+        # 2. 6-Camera AV I/O Example (Clip av6cam_0001, left turn)
+        # ------------------------------------------------------------------
+        av_dir = generate_av_dataset(td_path / "av", num_clips=2, seed=43)
+        av_ds = AV6CamSampleDataset(av_dir)
+        sample_av = av_ds[1]
+        cam_ids = sample_av["camera_indices"].tolist()
+        img_tensor = sample_av["image_frames"]  # (22, 1, 3, H, W) uint8
+        # Last frame for each camera_id corresponds to t=0.0s
+        latest_by_cam: dict[int, np.ndarray] = {}
+        for idx, cid in enumerate(cam_ids):
+            latest_by_cam[cid] = img_tensor[idx, 0].permute(1, 2, 0).numpy()
+
+        cam_layout = [
+            (0, "Cross Left 120° (3 fr · 224×416)"),
+            (1, "Front Wide 120° (5 fr · 320×576)"),
+            (2, "Cross Right 120° (3 fr · 224×416)"),
+            (3, "Rear Left 70° (3 fr · 224×416)"),
+            (6, "Front Tele 30° (5 fr · 320×576)"),
+            (5, "Rear Right 70° (3 fr · 224×416)"),
+        ]
+
+        fig = plt.figure(figsize=(14.2, 6.2), facecolor="#fbf8f2")
+        outer = gridspec.GridSpec(1, 2, width_ratios=[1.22, 1.0], wspace=0.22, left=0.025, right=0.955, top=0.84, bottom=0.14)
+
+        left_gs = gridspec.GridSpecFromSubplotSpec(2, 3, subplot_spec=outer[0], hspace=0.22, wspace=0.07)
+        for i, (cid, title) in enumerate(cam_layout):
+            ax_cam = fig.add_subplot(left_gs[i // 3, i % 3])
+            ax_cam.imshow(latest_by_cam[cid])
+            is_front = cid in (1, 6)
+            ax_cam.set_title(title, fontsize=8.0, fontweight="bold" if is_front else "normal", color="#0f6b4c" if is_front else "#333333", pad=3)
+            ax_cam.set_xticks([])
+            ax_cam.set_yticks([])
+            for sp in ax_cam.spines.values():
+                sp.set_edgecolor("#0f6b4c" if is_front else "#c5baa4")
+                sp.set_linewidth(1.6 if is_front else 0.8)
+
+        nav_str = sample_av["nav_text"][0] if isinstance(sample_av["nav_text"], list) else str(sample_av["nav_text"])
+        cot_str = str(sample_av["cot"])
+        fig.text(
+            0.295,
+            0.88,
+            "INPUT · 6 Surround Cameras at t = 0.0s (22 RGB Frames Total)",
+            ha="center",
+            fontsize=10.2,
+            fontweight="bold",
+            color="#1a1815",
+        )
+        fig.text(
+            0.295,
+            0.055,
+            f'Navigation Prompt: "{nav_str}"  ·  Ego History: 20 steps @ 10 Hz (57 discrete tokens)\n'
+            "Visual budget: 2 front × 5 fr + 4 side/rear × 3 fr = 22 frames → 2,892 visual tokens (11,568 patches) · L = 3,584",
+            ha="center",
+            va="center",
+            fontsize=8.3,
+            color="#433e36",
+            bbox={"boxstyle": "round,pad=0.45", "facecolor": "#f3efe6", "edgecolor": "#c5baa4", "linewidth": 0.9},
+        )
+
+        # Right: top = 64-step bird's-eye trajectory + CoC target; bottom = (64, 2) unicycle controls
+        right_gs = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[1], height_ratios=[1.48, 1.0], hspace=0.34)
+        ax_tr = fig.add_subplot(right_gs[0], facecolor="#ffffff")
+        hist_xy = sample_av["ego_history_xyz"][0].numpy()  # (20, 3)
+        fut_xy = sample_av["ego_future_xyz"][0].numpy()  # (64, 3)
+        fut_rot = sample_av["ego_future_rot"][0].numpy()  # (64, 3, 3)
+        fut_yaw = np.arctan2(fut_rot[:, 1, 0], fut_rot[:, 0, 0])
+
+        ax_tr.plot(hist_xy[:, 1], hist_xy[:, 0], color="#244f7c", linestyle="--", linewidth=2.0, label="Ego history (-1.9s → 0s)")
+        ax_tr.plot(
+            np.concatenate([[0.0], fut_xy[:, 1]]),
+            np.concatenate([[0.0], fut_xy[:, 0]]),
+            color="#0f6b4c",
+            linewidth=2.5,
+            label="Future trajectory (+0.1s → +6.4s, 64 steps)",
+        )
+        ax_tr.scatter([0.0], [0.0], color="#1a1815", marker="^", s=85, zorder=5)
+        sec_idx = [9, 19, 29, 39, 49, 59, 63]
+        ax_tr.scatter(fut_xy[sec_idx, 1], fut_xy[sec_idx, 0], color="#0f6b4c", s=28, edgecolors="#ffffff", linewidth=0.7, zorder=4)
+        # Final heading arrow
+        ax_tr.quiver(
+            [fut_xy[-1, 1]],
+            [fut_xy[-1, 0]],
+            [math.sin(float(fut_yaw[-1])) * 4.5],
+            [math.cos(float(fut_yaw[-1])) * 4.5],
+            angles="xy",
+            scale_units="xy",
+            scale=1.0,
+            color="#b85c28",
+            width=0.008,
+            zorder=5,
+        )
+        end_deg = math.degrees(float(fut_yaw[-1]))
+        ax_tr.annotate(
+            f"t=+6.4s: ({fut_xy[-1,0]:.1f}m fwd,\n{fut_xy[-1,1]:+.1f}m left, {end_deg:+.1f}°)",
+            xy=(fut_xy[-1, 1], fut_xy[-1, 0]),
+            xytext=(25.5, 11.0),
+            fontsize=7.6,
+            color="#1a1815",
+            ha="left",
+            arrowprops={"arrowstyle": "->", "color": "#686155", "lw": 0.9},
+            bbox={"boxstyle": "round,pad=0.26", "facecolor": "#fbf8f2", "edgecolor": "#dcd4c3"},
+        )
+        ax_tr.set_xlim(27.0, -14.0)  # +Left is to the LEFT
+        ax_tr.set_ylim(-18.0, 60.0)
+        ax_tr.axvline(0.0, color="#dcd4c3", linestyle=":", linewidth=0.9)
+        ax_tr.axhline(0.0, color="#dcd4c3", linestyle=":", linewidth=0.9)
+        ax_tr.set_xlabel("Lateral Position (m)  ← Left (+y) | Right (−y) →", fontsize=8.0)
+        ax_tr.set_ylabel("Forward (m, +x)", fontsize=8.2)
+        ax_tr.set_title("TARGET · Dual-Head: VLM CoC + 128 Traj Tokens (CE) & Expert FM (MSE)", fontsize=9.4, fontweight="bold", pad=6)
+        ax_tr.grid(True, alpha=0.3, linestyle="--")
+        ax_tr.spines["top"].set_visible(False)
+        ax_tr.spines["right"].set_visible(False)
+        ax_tr.legend(loc="lower right", fontsize=7.2, frameon=True)
+        import textwrap
+
+        cot_wrapped = textwrap.fill(f'VLM CoC Target (w=0.2): "{cot_str}"', width=62)
+        ax_tr.text(
+            0.02,
+            0.96,
+            cot_wrapped,
+            transform=ax_tr.transAxes,
+            fontsize=7.2,
+            va="top",
+            ha="left",
+            color="#1a1815",
+            bbox={"boxstyle": "round,pad=0.32", "facecolor": "#e4f1eb", "edgecolor": "#a8d5c2", "alpha": 0.95},
+        )
+
+        # Bottom right: (64, 2) unicycle controls (accel & curvature)
+        ax_u = fig.add_subplot(right_gs[1], facecolor="#ffffff")
+        pts = np.vstack([hist_xy[-1:], fut_xy])  # (65, 3)
+        dxy = np.diff(pts[:, :2], axis=0)
+        ds = np.linalg.norm(dxy, axis=1)
+        v = ds / TIME_STEP_S
+        accel = np.diff(v) / TIME_STEP_S
+        yaws = np.concatenate([[0.0], fut_yaw])
+        curv = np.diff(yaws) / np.maximum(ds, 1e-6)
+        ts = np.arange(1, len(fut_xy) + 1) * TIME_STEP_S
+        ts_a = ts[:-1]
+
+        l1 = ax_u.plot(ts_a, accel, color="#b85c28", linewidth=2.0, label=f"Accel a(t) (mean {accel.mean():+.2f} m/s²)")
+        ax_u.set_ylabel("Accel (m/s²)", fontsize=8.0, color="#b85c28")
+        ax_u.tick_params(axis="y", labelcolor="#b85c28", labelsize=7.6)
+        ax_u.set_ylim(-0.65, 0.15)
+        ax_u.set_xlabel("Future Horizon Time (s @ 10 Hz, 64 steps)", fontsize=8.0)
+        ax_u.grid(True, alpha=0.3, linestyle="--")
+        ax_u.spines["top"].set_visible(False)
+
+        ax_k = ax_u.twinx()
+        l2 = ax_k.plot(ts, curv, color="#244f7c", linewidth=2.0, linestyle="-.", label=f"Curvature κ(t) (0 → {curv[-1]:+.3f} m⁻¹)")
+        ax_k.set_ylabel("Curvature (1/m)", fontsize=8.0, color="#244f7c")
+        ax_k.tick_params(axis="y", labelcolor="#244f7c", labelsize=7.6)
+        ax_k.set_ylim(-0.005, 0.042)
+        ax_k.spines["top"].set_visible(False)
+
+        lines_leg = l1 + l2
+        ax_u.legend(lines_leg, [l.get_label() for l in lines_leg], loc="lower right", fontsize=7.2, frameon=True)
+        ax_u.set_title("Action Expert Continuous Unicycle Target (64, 2): Speed 7.71 → 6.07 m/s", fontsize=8.8, fontweight="bold", pad=4)
+
+        fig.suptitle(
+            "6-Camera Autonomous Driving Input & Dual-Head Target Example — nvidia/Alpamayo2-Edge (Clip av6cam_0001)",
+            fontsize=12.0,
+            fontweight="bold",
+            color="#1a1815",
+            y=0.96,
+        )
+        fig.savefig(out_dir / "example_av6cam_io.png", dpi=160, facecolor=fig.get_facecolor())
+        plt.close(fig)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--results-dir", type=Path, default=Path("results"))
@@ -1105,6 +1429,7 @@ def main() -> None:
     md = render_report(results)
     (args.results_dir / "report.md").write_text(md, encoding="utf-8")
     plot_results(results, args.results_dir)
+    plot_io_examples(args.results_dir)
     print(md)
 
 

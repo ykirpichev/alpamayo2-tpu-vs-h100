@@ -437,6 +437,51 @@
     }
     figcaption strong { color: var(--ink); }
 
+    /* I/O Example Structured Cards */
+    .io-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 14px;
+      margin: 14px 0 24px;
+    }
+    .io-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      padding: 15px 17px;
+      box-shadow: var(--shadow);
+    }
+    .io-card.io-input { border-top: 3px solid var(--slate); }
+    .io-card.io-output { border-top: 3px solid var(--emerald); }
+    .io-tag {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--slate);
+      margin-bottom: 6px;
+    }
+    .io-card.io-output .io-tag { color: var(--emerald); }
+    .io-card h4 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 16.5px;
+      font-weight: 600;
+      margin: 0 0 8px;
+      color: var(--ink);
+    }
+    .io-card pre {
+      margin: 8px 0 6px;
+      padding: 11px 13px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .io-card p {
+      margin: 6px 0 0;
+      font-size: 13.3px;
+      line-height: 1.5;
+    }
+
     /* Engineering Cards */
     .eng-grid {
       display: grid;
@@ -578,6 +623,7 @@
         <span>Alpamayo 2 Edge · TPU v6e vs H100</span>
       </a>
       <nav class="nav-links" aria-label="Section navigation">
+        <a href="#examples">I/O Examples</a>
         <a href="#cross-task">Scaling</a>
         <a href="#robotics">1-Cam Robotics</a>
         <a href="#av6cam">6-Cam AV</a>
@@ -604,7 +650,7 @@
         <a class="pill-link pill-primary" href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100" target="_blank" rel="noopener">View Code &amp; Raw JSONs</a>
         <a class="pill-link pill-secondary" href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100/blob/main/results/report.md" target="_blank" rel="noopener">Full Markdown Report</a>
         <a class="pill-link pill-secondary" href="https://ykirpichev.github.io/" target="_blank" rel="noopener">ykirpichev.github.io</a>
-        <span class="meta-tag">17 verified runs · 16/16 unit tests passing</span>
+        <span class="meta-tag">17 verified runs · 17/17 unit tests passing</span>
       </div>
 
       <div class="kpi-grid" aria-label="Headline quality and performance metrics">
@@ -643,9 +689,92 @@
       </div>
     </div>
 
-    <!-- Section 1: Cross-Task Comparison -->
+    <!-- Section 1: Concrete Input & Output Examples -->
+    <section id="examples">
+      <h2>1. Concrete Input &amp; Output Examples</h2>
+      <p>
+        Both benchmarks run on deterministic procedural datasets (<code>a2e_bench.dataset</code> and <code>a2e_bench.av.dataset</code>)
+        that match the exact camera layouts, visual token counts, tensor shapes, and supervision objectives of NVIDIA's official
+        <code>Alpamayo2-Edge-Robotics</code> and <code>Alpamayo2-Edge</code> SFT recipes. Below are actual rendered inputs and target outputs
+        drawn directly from both datasets (<code>seed=43</code>).
+      </p>
+
+      <h3>Example A — 1-Camera Robotics (<code>nvidia/Alpamayo2-Edge-Robotics</code>, Episode <code>synth_0001</code>)</h3>
+      <figure>
+        <img src="charts/example_robotics_io.png" alt="1-Camera Robotics input 8-frame front-camera history strip and 8 body-frame target waypoints for episode synth_0001">
+        <figcaption>
+          <strong>Figure 1 — 1-Camera Robotics Input &amp; Target.</strong> Left: actual 8-frame front-camera history (<code>1280×720</code> RGB, <code>t-7 → t0</code>) approaching a blue pillar. Right: 8 ego-frame target waypoints <code>[forward_m, left_m, yaw_rad]</code> curving smoothly left (<code>1.49 m</code> fwd, <code>+0.34 m</code> left, <code>+29.6°</code>) plus stop-frame supervision.
+        </figcaption>
+      </figure>
+
+      <div class="io-grid">
+        <div class="io-card io-input">
+          <div class="io-tag">Model Input · 1-Cam Robotics</div>
+          <h4>Prompt &amp; Static TPU Tensor Shapes</h4>
+          <pre><code>Instruction: "Turn gently left toward the blue pillar and stop."
+Frames:      8 RGB frames @ 1280x720 (t-7 .. t0)
+Visual:      1,233 merged visual tokens (4,932 raw patches)
+input_ids:   (B, 1408) left-padded static sequence
+pixel_vals:  (B * 4932, patch_dim) BF16 -> SigLIP2 ViT</code></pre>
+          <p>
+            Static <code>image_token_indices</code> replace boolean indexing (<code>embeds[valid]</code>) for zero-recompilation execution on TorchTPU.
+          </p>
+        </div>
+        <div class="io-card io-output">
+          <div class="io-tag">Supervision Target · Flow-Matching Action Expert</div>
+          <h4>8 Body-Frame Waypoints <code>(8, 3)</code></h4>
+          <pre><code>k=1: [0.1927,  0.0000, +0.0647]  (+3.7 deg)
+k=4: [0.7654, +0.0745, +0.2587] (+14.8 deg)
+k=8: [1.4862, +0.3423, +0.5174] (+29.6 deg)
+Stop frame (row=23, 5x): all 8 = [0.0000, 0.0000, 0.0000]
+Objective: Flow-Matching MSE loss (FP32)</code></pre>
+          <p>
+            Single continuous head: the 28-layer VLM backbone conditions the flow-matching waypoint expert; 16 unreached parameters remain frozen.
+          </p>
+        </div>
+      </div>
+
+      <h3>Example B — 6-Camera Autonomous Driving (<code>nvidia/Alpamayo2-Edge</code>, Clip <code>av6cam_0001</code>)</h3>
+      <figure>
+        <img src="charts/example_av6cam_io.png" alt="6-Camera AV surround camera input grid at t=0.0s, 64-step bird's-eye driving trajectory with CoC target, and continuous unicycle controls">
+        <figcaption>
+          <strong>Figure 2 — 6-Camera AV Input &amp; Dual-Head Target.</strong> Left: 6 surround cameras at <code>t=0.0s</code> (22 RGB frames across temporal history: 5 frames each for front wide/tele at <code>320×576</code>, 3 frames each for side/rear at <code>224×416</code>). Right: 64-step (6.4 s @ 10 Hz) future trajectory supervised jointly via VLM CoC + 128 discrete tokens (CE) and continuous <code>(64, 2)</code> unicycle controls (FM MSE).
+        </figcaption>
+      </figure>
+
+      <div class="io-grid">
+        <div class="io-card io-input">
+          <div class="io-tag">Model Input · 6-Cam AV (22 RGB Frames)</div>
+          <h4>Surround Cameras, Nav Prompt &amp; Ego History</h4>
+          <pre><code>Navigation:  "Turn left in 15m"
+Ego History: 20 steps @ 10 Hz (-1.9s..0s, 57 tokens)
+             (-14.79m, +0.48m) -> (0.00m, 0.00m)
+Cameras:     2 front x 5 fr (320x576) + 4 side/rear x 3 fr (224x416)
+Visual:      2,892 visual tokens (11,568 patches, 2.35x Robotics)
+input_ids:   (B, 3584) static · lm_head tail sup_tail=256</code></pre>
+          <p>
+            CPU collation precomputes fused trajectory tokens and 3D mRoPE <code>position_ids</code> so TPU sees fixed shapes every step.
+          </p>
+        </div>
+        <div class="io-card io-output">
+          <div class="io-tag">Dual-Head Supervision · Joint VLM CE + Action Expert FM</div>
+          <h4>CoC Reasoning + 128 Tokens + <code>(64, 2)</code> Controls</h4>
+          <pre><code>VLM CoC (w=0.2): "The left-turn signal is green and oncoming
+  traffic is clear, so decelerate smoothly and turn left."
+VLM Traj (w=1.0): 128 discrete future trajectory tokens
+Expert FM (64,2): speed 7.71 -> 6.07 m/s (mean a=-0.261 m/s^2)
+                  curvature 0.000 -> +0.029 1/m (end +63.3 deg)
+Endpoint t=+6.4s: (36.84m fwd, +19.12m left)</code></pre>
+          <p>
+            All 2.651B parameters train jointly: VLM cross-entropy on the static right tail plus detached-KV diffusion trajectory flow matching.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Cross-Task Comparison -->
     <section id="cross-task">
-      <h2>1. Multi-Camera Scaling: How 1-Camera Robotics → 6-Camera AV Shifts Performance</h2>
+      <h2>2. Multi-Camera Scaling: How 1-Camera Robotics → 6-Camera AV Shifts Performance</h2>
       <p>
         Scaling from single-camera indoor robotics (<strong>8 frames, 1,233 visual tokens / 4,932 raw patches, L=1,408</strong>) to
         6-camera surround autonomous driving (<strong>22 RGB frames, 2,892 visual tokens / 11,568 raw patches, L=3,584</strong>)
@@ -771,7 +900,7 @@
       <figure>
         <img src="charts/robotics_vs_av_comparison.png" alt="Throughput scaling and per-sample latency breakdown comparing Cloud TPU v6e-1 and strict Modal H100 80GB across 1-Camera Robotics and 6-Camera AV">
         <figcaption>
-          <strong>Figure 1 — Performance &amp; Latency Scaling (1-Cam Robotics vs 6-Cam AV).</strong> Left: steady-state throughput (<code>samp/s</code>) across raw best, official-GBS amortized, H100 Dense SDPA, and H100 FlashAttention-2. Right: per-sample latency decomposition (<code>ms/sample</code>) showing <code>torch.compile</code> fwd+bwd savings and how <code>HostMasterAdamW</code> shrinks from 50.4% (Robotics <code>GBS=16</code>) to 8.3% (6-Cam AV <code>GBS=64</code>).
+          <strong>Figure 3 — Performance &amp; Latency Scaling (1-Cam Robotics vs 6-Cam AV).</strong> Left: steady-state throughput (<code>samp/s</code>) across raw best, official-GBS amortized, H100 Dense SDPA, and H100 FlashAttention-2. Right: per-sample latency decomposition (<code>ms/sample</code>) showing <code>torch.compile</code> fwd+bwd savings and how <code>HostMasterAdamW</code> shrinks from 50.4% (Robotics <code>GBS=16</code>) to 8.3% (6-Cam AV <code>GBS=64</code>).
         </figcaption>
       </figure>
     </section>
@@ -786,9 +915,9 @@
       </div>
     </div>
 
-    <!-- Section 2: 1-Camera Robotics -->
+    <!-- Section 3: 1-Camera Robotics -->
     <section id="robotics" class="task-panel" data-task="robotics">
-      <h2>2. Task 1: 1-Camera Robotics (<code>Alpamayo2-Edge-Robotics</code>)</h2>
+      <h2>3. Task 1: 1-Camera Robotics (<code>Alpamayo2-Edge-Robotics</code>)</h2>
       <div class="spec-strip">
         <span class="spec-item"><strong>Model:</strong> <code>nvidia/Alpamayo2-Edge-Robotics</code> (rev <code>633166207f03</code>)</span>
         <span class="spec-item"><strong>Params:</strong> 2,319,523,059 trainable / 2,634,369,779 total (16 frozen)</span>
@@ -994,14 +1123,14 @@
       <figure>
         <img src="charts/loss_curves.png" alt="1-Camera Robotics SFT flow-matching MSE loss curves across Cloud TPU v6e-1, strict Modal H100 80GB, and Modal H200">
         <figcaption>
-          <strong>Figure 2 — 1-Camera Robotics Convergence Parity.</strong> Eager TPU v6e-1 overlaps strict H100 80GB and H200 across all steps at both <code>GBS=16</code> (<code>1.0460→0.3391</code> vs <code>1.0615→0.3217</code>, max_abs <code>0.0364</code>) and <code>GBS=64</code> (<code>1.2572→0.5664</code> vs <code>1.2642→0.5657</code>, max_abs <code>0.0070</code>, final diff <code>0.0007</code>). Compiled TPU <code>mb2_gc_compile</code> draws a different stochastic flow-matching noise trace under Dynamo while converging cleanly to <code>0.3215</code>.
+          <strong>Figure 4 — 1-Camera Robotics Convergence Parity.</strong> Eager TPU v6e-1 overlaps strict H100 80GB and H200 across all steps at both <code>GBS=16</code> (<code>1.0460→0.3391</code> vs <code>1.0615→0.3217</code>, max_abs <code>0.0364</code>) and <code>GBS=64</code> (<code>1.2572→0.5664</code> vs <code>1.2642→0.5657</code>, max_abs <code>0.0070</code>, final diff <code>0.0007</code>). Compiled TPU <code>mb2_gc_compile</code> draws a different stochastic flow-matching noise trace under Dynamo while converging cleanly to <code>0.3215</code>.
         </figcaption>
       </figure>
     </section>
 
-    <!-- Section 3: 6-Camera AV -->
+    <!-- Section 4: 6-Camera AV -->
     <section id="av6cam" class="task-panel" data-task="av6cam">
-      <h2>3. Task 2: 6-Camera Autonomous Driving (<code>Alpamayo2-Edge</code>)</h2>
+      <h2>4. Task 2: 6-Camera Autonomous Driving (<code>Alpamayo2-Edge</code>)</h2>
       <div class="spec-strip">
         <span class="spec-item"><strong>Model:</strong> <code>nvidia/Alpamayo2-Edge</code> (rev <code>b92b6aa326bd</code>, <code>gated: False</code>)</span>
         <span class="spec-item"><strong>Params:</strong> 2,651,163,378 / 2,651,163,378 trainable (0 frozen)</span>
@@ -1163,14 +1292,14 @@
       <figure>
         <img src="charts/av6cam_loss_curves.png" alt="6-Camera AV joint SFT loss curves across Cloud TPU v6e-1 and strict Modal H100 80GB">
         <figcaption>
-          <strong>Figure 3 — 6-Camera AV Exact Convergence Parity.</strong> Compiled TPU v6e-1 and strict H100 80GB <code>hf_flash</code> are visually indistinguishable across both <code>GBS=16</code> (final <code>1.0886</code> vs <code>1.0888</code>, diff <code>0.000213</code>) and official <code>GBS=64</code> (final <code>1.3095</code> vs <code>1.3094</code>, diff <code>0.000135</code>).
+          <strong>Figure 5 — 6-Camera AV Exact Convergence Parity.</strong> Compiled TPU v6e-1 and strict H100 80GB <code>hf_flash</code> are visually indistinguishable across both <code>GBS=16</code> (final <code>1.0886</code> vs <code>1.0888</code>, diff <code>0.000213</code>) and official <code>GBS=64</code> (final <code>1.3095</code> vs <code>1.3094</code>, diff <code>0.000135</code>).
         </figcaption>
       </figure>
     </section>
 
-    <!-- Section 4: TPU Engineering Lessons -->
+    <!-- Section 5: TPU Engineering Lessons -->
     <section id="engineering">
-      <h2>4. Memory &amp; Systems Engineering (32 GB TPU v6e-1 vs 80 GB H100)</h2>
+      <h2>5. Memory &amp; Systems Engineering (32 GB TPU v6e-1 vs 80 GB H100)</h2>
       <p>
         Training real 2.6B multimodal VLAs on a single 32 GB Cloud TPU v6e-1 (<code>vllm/vllm-torchtpu:v0.32.0</code>,
         <code>torch 2.13.0+cpu</code>, <code>libtpu 0.0.50</code>) required six concrete systems optimizations that unlocked both
@@ -1236,9 +1365,9 @@
       </div>
     </section>
 
-    <!-- Section 5: Methodology, Transparency, Caveats & Reproduce -->
+    <!-- Section 6: Methodology, Transparency, Caveats & Reproduce -->
     <section id="methodology">
-      <h2>5. Hardware Transparency, Methodology &amp; Reproduce</h2>
+      <h2>6. Hardware Transparency, Methodology &amp; Reproduce</h2>
 
       <div class="callout terra">
         <div class="callout-title">Hardware Transparency: Modal <code>gpu="H100"</code> vs Strict <code>gpu="H100!"</code></div>
@@ -1293,10 +1422,10 @@ modal run scripts/modal_train.py --suite all
 ALLOW_CREATE=1 bash scripts/tpu_run.sh                    <span class="code-comment"># 1-Camera Robotics</span>
 ALLOW_CREATE=1 bash scripts/tpu_av_run.sh                 <span class="code-comment"># 6-Camera AV</span>
 
-<span class="code-comment"># 4. Regenerate report.md and all 5 PNG charts from results/*.json</span>
+<span class="code-comment"># 4. Regenerate report.md, 5 benchmark charts, and 2 I/O example charts</span>
 PYTHONPATH=src python3 -m a2e_bench.analyze --results-dir results
 
-<span class="code-comment"># 5. Run all 16 unit tests (Robotics, AV, pricing, and multi-task analysis)</span>
+<span class="code-comment"># 5. Run all 17 unit tests (Robotics, AV, pricing, analysis, and I/O examples)</span>
 PYTHONPATH=src python3 -m pytest -v tests/test_bench.py tests/test_av.py</code></pre>
 
       <!-- Collapsible Reference Cost Appendix -->

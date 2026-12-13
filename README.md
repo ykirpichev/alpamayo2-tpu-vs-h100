@@ -16,6 +16,26 @@ A reproducible benchmark comparing supervised fine-tuning (SFT) **training quali
 
 ---
 
+## Input & Output Examples
+
+Concrete samples rendered directly from our deterministic datasets (`a2e_bench.dataset` and `a2e_bench.av.dataset`, `seed=43`):
+
+### 1-Camera Robotics (`nvidia/Alpamayo2-Edge-Robotics`, Episode `synth_0001`)
+- **Input**: Instruction `"Turn gently left toward the blue pillar and stop."` + 8 RGB front-camera frames (`1280×720`, `t-7 → t0`) → `1,233` visual tokens (`4,932` raw patches), fixed static length `L=1,408`.
+- **Target Output**: 8 ego-frame waypoints `[forward_m, left_m, yaw_rad]` (`k=1: [0.1927, 0.0000, +0.0647]`, `k=4: [0.7654, +0.0745, +0.2587]`, `k=8: [1.4862, +0.3423, +0.5174]`, `+29.6°` left; stop-frame `row=23` all zeros, 5× oversampled) supervised via FP32 Flow-Matching MSE.
+
+![1-Camera Robotics Input & Output Example](results/example_robotics_io.png)
+
+### 6-Camera Autonomous Driving (`nvidia/Alpamayo2-Edge`, Clip `av6cam_0001`)
+- **Input**: Navigation `"Turn left in 15m"` + 20-step ego history (`-1.9s → 0.0s`, 57 discrete tokens) + 6 surround cameras / 22 RGB frames (2 front × 5 frames @ `320×576` + 4 side/rear × 3 frames @ `224×416`) → `2,892` visual tokens (`11,568` patches, `2.35×` Robotics), static `L=3,584`.
+- **Dual-Head Target Output**:
+  - **VLM CE head (`sup_tail=256`)**: Chain-of-Causation text (`w=0.2`): `"The left-turn signal is green and oncoming traffic is clear, so decelerate smoothly and turn left."` + `128` discrete future trajectory tokens (`w=1.0`).
+  - **Action Expert FM head**: continuous `(64, 2)` unicycle controls over `+0.1s → +6.4s` @ 10 Hz (`speed 7.71 → 6.07 m/s`, `mean accel -0.261 m/s²`, `curvature 0.000 → +0.029 m⁻¹`, endpoint `36.84 m` fwd / `+19.12 m` left / `+63.3°`).
+
+![6-Camera AV Input & Output Example](results/example_av6cam_io.png)
+
+---
+
 ## Cross-Task Scaling Summary: 1-Camera Robotics vs 6-Camera AV
 
 | Task | Platform & Mode | Best Run (Raw / Official-GBS) | Seq Len | Vis Tokens / Patches | Raw samp/s | Latency (ms/samp) | Opt % | Official-GBS samp/s | TPU / H100 Ratio |
@@ -129,10 +149,10 @@ modal run scripts/modal_train.py --suite all
 ALLOW_CREATE=1 bash scripts/tpu_run.sh                    # 1-Camera Robotics
 ALLOW_CREATE=1 bash scripts/tpu_av_run.sh                 # 6-Camera AV
 
-# 4. Regenerate combined report and all 5 charts from results/*.json
+# 4. Regenerate combined report, all 5 benchmark charts, and 2 I/O example charts
 PYTHONPATH=src python3 -m a2e_bench.analyze --results-dir results
 
-# 5. Run all unit tests (16 tests across Robotics, AV, pricing, and analysis)
+# 5. Run all unit tests (17 tests across Robotics, AV, pricing, analysis, and I/O examples)
 PYTHONPATH=src python3 -m pytest -v tests/test_bench.py tests/test_av.py
 ```
 

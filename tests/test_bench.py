@@ -14,6 +14,7 @@ from a2e_bench.analyze import (
     group_results,
     group_results_by_task,
     load_results,
+    plot_io_examples,
     plot_results,
     render_report,
     run_amortized_sps,
@@ -407,4 +408,13 @@ def test_multitask_robotics_and_av6cam(tmp_path: Path):
         p = tmp_path / png
         assert p.is_file()
         assert p.stat().st_size > 10_000
+
+
+def test_plot_io_examples(tmp_path: Path):
+    plot_io_examples(tmp_path)
+    for png in ("example_robotics_io.png", "example_av6cam_io.png"):
+        p = tmp_path / png
+        assert p.is_file()
+        assert p.stat().st_size > 20_000
+        assert p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 

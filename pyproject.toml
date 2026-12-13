@@ -1,0 +1,20 @@
+[project]
+name = "alpamayo2-tpu-vs-h100"
+version = "0.1.0"
+description = "Reproducible TPU v6e vs Modal H100 finetuning and cost benchmark for NVIDIA Alpamayo 2 Edge for Robotics (2.6B VLA)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "numpy>=2.0",
+  "pillow>=11.0",
+  "pyarrow>=18.0",
+  "matplotlib>=3.9",
+]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

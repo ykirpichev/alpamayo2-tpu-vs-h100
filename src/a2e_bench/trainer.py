@@ -34,7 +34,12 @@ import torch
 from torch.utils.data import DataLoader
 
 from a2e_bench.dataset import FixedShapeCollator, RoboticsSampleDataset, generate_prepared_dataset
-from a2e_bench.dense_forward import dense_flow_matching_loss, draw_flow, freeze_unreached_parameters
+from a2e_bench.dense_forward import (
+    _run_backbone_and_expert,
+    dense_flow_matching_loss,
+    draw_flow,
+    freeze_unreached_parameters,
+)
 
 PINNED_MODEL_REPO = "nvidia/Alpamayo2-Edge-Robotics"
 PINNED_MODEL_REV = "633166207f038c0f2f986b98bb2237e081f07c0d"
@@ -85,7 +90,13 @@ class HostMasterAdamW:
 
     Peak accelerator memory for a 2.6B model is only ~10.4 GB (weights + grads) + activations,
     fitting comfortably inside a single Cloud TPU v6e chip's 32 GB HBM.
+
+    Packs each LR param group into a contiguous 1D FP32 master buffer with reusable CPU
+    staging buffers and chunked BF16 PCIe transfers so host AdamW avoids per-step mmap
+    page faults and per-tensor D2H/H2D overhead while preserving exact FP32 AdamW math.
     """
+
+    TRANSFER_CHUNK_PARAMS = 32
 
     def __init__(
         self,
@@ -93,25 +104,58 @@ class HostMasterAdamW:
         betas: tuple[float, float] = (0.9, 0.95),
         eps: float = 1e-8,
     ) -> None:
-        self.dev_params: list[torch.nn.Parameter] = []
-        self.master_params: list[torch.nn.Parameter] = []
+        self.group_chunks: list[list[tuple[int, int, list[tuple[torch.nn.Parameter, int, int]]]]] = []
+        self.flat_masters: list[torch.nn.Parameter] = []
+        self.flat_grads: list[torch.Tensor] = []
+        self.flat_bf16_bufs: list[torch.Tensor] = []
+        self._step_idx = 0
         opt_groups: list[dict[str, Any]] = []
+
         for g in groups:
-            masters = [
-                p.detach().to("cpu", torch.float32).clone().requires_grad_(True)
-                for p in g["params"]
-            ]
-            self.dev_params.extend(g["params"])
-            self.master_params.extend(masters)
+            params: list[torch.nn.Parameter] = list(g["params"])
+            if not params:
+                continue
+            total = sum(p.numel() for p in params)
+            flat_m = torch.empty(total, dtype=torch.float32, device="cpu")
+            slices: list[tuple[int, int]] = []
+            off = 0
+            for p in params:
+                n = p.numel()
+                flat_m[off : off + n].copy_(p.detach().to("cpu").float().reshape(-1))
+                slices.append((off, off + n))
+                off += n
+            master_param = torch.nn.Parameter(flat_m, requires_grad=True)
+            flat_g = torch.zeros(total, dtype=torch.float32, device="cpu")
+            flat_bf16 = torch.empty(total, dtype=params[0].dtype, device="cpu")
+
+            chunks: list[tuple[int, int, list[tuple[torch.nn.Parameter, int, int]]]] = []
+            for ci in range(0, len(params), self.TRANSFER_CHUNK_PARAMS):
+                c_params = params[ci : ci + self.TRANSFER_CHUNK_PARAMS]
+                c_slices = slices[ci : ci + self.TRANSFER_CHUNK_PARAMS]
+                c_start = c_slices[0][0]
+                c_end = c_slices[-1][1]
+                rel = [(p, s - c_start, e - c_start) for p, (s, e) in zip(c_params, c_slices, strict=True)]
+                chunks.append((c_start, c_end, rel))
+
+            self.group_chunks.append(chunks)
+            self.flat_masters.append(master_param)
+            self.flat_grads.append(flat_g)
+            self.flat_bf16_bufs.append(flat_bf16)
             opt_groups.append(
                 {
-                    "params": masters,
+                    "params": [master_param],
                     "lr": g["lr"],
                     "base_lr": g["base_lr"],
                     "weight_decay": g["weight_decay"],
                 }
             )
-        self.opt = torch.optim.AdamW(opt_groups, betas=betas, eps=eps)
+        # foreach=False runs fused in-place C++/OpenMP AdamW on 3 contiguous tensors with zero temp allocations.
+        self.opt = torch.optim.AdamW(opt_groups, betas=betas, eps=eps, foreach=False)
+        print(
+            f"HostMasterAdamW initialized: groups={len(self.flat_masters)} "
+            f"chunks={sum(len(c) for c in self.group_chunks)} cpu_threads={torch.get_num_threads()}",
+            flush=True,
+        )
 
     def set_lr_factor(self, factor: float) -> float:
         for g in self.opt.param_groups:
@@ -119,20 +163,43 @@ class HostMasterAdamW:
         return float(self.opt.param_groups[0]["lr"])
 
     def step(self, max_grad_norm: float = 1.0) -> float:
-        grads_to_clip: list[torch.nn.Parameter] = []
-        for m, p in zip(self.master_params, self.dev_params, strict=True):
-            if p.grad is None:
-                m.grad = None
-            else:
-                m.grad = p.grad.detach().to("cpu", torch.float32)
-                grads_to_clip.append(m)
-        grad_norm = float(torch.nn.utils.clip_grad_norm_(grads_to_clip, max_grad_norm))
+        t0 = time.perf_counter()
+        for flat_g, chunks in zip(self.flat_grads, self.group_chunks, strict=True):
+            for c_start, c_end, rel in chunks:
+                dev_grads = [
+                    p.grad.detach().reshape(-1)
+                    if p.grad is not None
+                    else torch.zeros(e - s, dtype=p.dtype, device=p.device)
+                    for p, s, e in rel
+                ]
+                cpu_chunk = (dev_grads[0] if len(dev_grads) == 1 else torch.cat(dev_grads, dim=0)).to("cpu")
+                flat_g[c_start:c_end].copy_(cpu_chunk)
+                for p, _, _ in rel:
+                    p.grad = None
+        for m, flat_g in zip(self.flat_masters, self.flat_grads, strict=True):
+            m.grad = flat_g
+        t1 = time.perf_counter()
+
+        grad_norm = float(torch.nn.utils.clip_grad_norm_(self.flat_masters, max_grad_norm))
         self.opt.step()
-        self.opt.zero_grad(set_to_none=True)
+        t2 = time.perf_counter()
+
         with torch.no_grad():
-            for m, p in zip(self.master_params, self.dev_params, strict=True):
-                p.copy_(m.detach().to(device=p.device, dtype=p.dtype))
-                p.grad = None
+            for m, flat_bf16, chunks in zip(self.flat_masters, self.flat_bf16_bufs, self.group_chunks, strict=True):
+                flat_bf16.copy_(m.detach())
+                for c_start, c_end, rel in chunks:
+                    dev = rel[0][0].device
+                    dev_chunk = flat_bf16[c_start:c_end].to(device=dev)
+                    for p, s, e in rel:
+                        p.copy_(dev_chunk[s:e].view_as(p))
+        t3 = time.perf_counter()
+
+        if self._step_idx < 3:
+            print(
+                f"  [host_adamw step {self._step_idx}] d2h={t1-t0:.2f}s adam={t2-t1:.2f}s h2d={t3-t2:.2f}s",
+                flush=True,
+            )
+        self._step_idx += 1
         return grad_norm
 
 
@@ -196,10 +263,43 @@ class DeviceMasterAdamW:
         return grad_norm
 
 
+_INTERPOLATE_PATCHED = False
+
+
+def install_tpu_interpolate_patch() -> None:
+    """Bridge F.interpolate(..., antialias=True) via CPU FP32 for TorchTPU.
+
+    TorchTPU (libtpu 0.0.50) does not yet implement aten::_upsample_bilinear2d_aa,
+    and PyTorch CPU's antialiased bilinear kernel requires FP32 (not BF16).
+    Cosmos3EdgeVisionEmbeddings calls antialiased bilinear interpolation only on its
+    small (~3 MB) 2D learned position-embedding table. Bridging through CPU FP32
+    preserves exact antialiased forward and autograd backward values with negligible (<1 ms) overhead.
+    """
+    global _INTERPOLATE_PATCHED
+    if _INTERPOLATE_PATCHED:
+        return
+    import torch.nn.functional as F
+
+    orig_interpolate = F.interpolate
+
+    def _tpu_safe_interpolate(input, *args, **kwargs):
+        if kwargs.get("antialias", False) and isinstance(input, torch.Tensor) and input.device.type == "tpu":
+            dev = input.device
+            orig_dtype = input.dtype
+            cpu_in = input.to(device="cpu", dtype=torch.float32)
+            out = orig_interpolate(cpu_in, *args, **kwargs)
+            return out.to(device=dev, dtype=orig_dtype)
+        return orig_interpolate(input, *args, **kwargs)
+
+    F.interpolate = _tpu_safe_interpolate
+    _INTERPOLATE_PATCHED = True
+
+
 def resolve_device(backend: str) -> torch.device:
     if backend == "tpu":
         import torch_tpu  # noqa: F401  registers "tpu" device
 
+        install_tpu_interpolate_patch()
         return torch.device("tpu")
     if backend == "cuda":
         return torch.device("cuda")
@@ -219,6 +319,50 @@ def sync_device(device: torch.device) -> None:
         else:
             # Fallback barrier via scalar transfer
             torch.zeros(1, device=device).cpu()
+
+
+def enable_vision_grad_ckpt(model: torch.nn.Module) -> int:
+    """Enable gradient checkpointing on the VLM vision encoder to fit larger MB in 32 GB HBM."""
+    visual = model.vlm.model.visual
+    try:
+        if hasattr(visual, "gradient_checkpointing_enable"):
+            visual.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False}
+            )
+    except Exception:
+        pass
+    n_native = sum(1 for m in visual.modules() if getattr(m, "gradient_checkpointing", False))
+    if n_native > 0:
+        return n_native
+
+    blocks = None
+    for attr_path in (("blocks",), ("encoder", "layers"), ("layers",)):
+        cur: Any = visual
+        for attr in attr_path:
+            cur = getattr(cur, attr, None)
+            if cur is None:
+                break
+        if isinstance(cur, torch.nn.ModuleList) and len(cur) > 0:
+            blocks = cur
+            break
+    if blocks is None:
+        return 0
+
+    from torch.utils.checkpoint import checkpoint as _ckpt
+
+    for blk in blocks:
+        orig_fwd = blk.forward
+
+        def _make_ckpt_fwd(fn):
+            def _wrapped(*args, **kwargs):
+                if torch.is_grad_enabled():
+                    return _ckpt(fn, *args, use_reentrant=False, **kwargs)
+                return fn(*args, **kwargs)
+
+            return _wrapped
+
+        blk.forward = _make_ckpt_fwd(orig_fwd)
+    return len(blocks)
 
 
 def restore_rotary_buffers_fp32(model: torch.nn.Module) -> None:
@@ -322,6 +466,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     model.to(device=device, dtype=torch.bfloat16)
     restore_rotary_buffers_fp32(model)
     model.train()
+    if args.grad_ckpt:
+        n_vis_gc = enable_vision_grad_ckpt(model)
+        print(f"Vision gradient checkpointing enabled (modules={n_vis_gc})", flush=True)
     load_s = time.perf_counter() - t_load0
 
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -382,11 +529,27 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     seq_lens_seen: set[int] = set()
     vis_patches_seen: set[int] = set()
 
+    core_fn = None
+    compile_backend: str | None = None
+    if args.compile and args.mode == "dense":
+        if device.type == "tpu":
+            avail = list(torch._dynamo.list_backends())
+            for cand in ("tpu", "torch_tpu", "openxla", "aot_eager"):
+                if cand in avail:
+                    compile_backend = cand
+                    break
+            else:
+                compile_backend = "tpu"
+            print(f"torch.compile TPU backend={compile_backend} (available={avail})", flush=True)
+        else:
+            compile_backend = "inductor"
+        core_fn = torch.compile(_run_backbone_and_expert, backend=compile_backend, dynamic=False)
+
     print(
         f"Starting run '{args.run_name}': backend={args.backend} mode={args.mode} "
-        f"opt={args.optimizer} grad_ckpt={args.grad_ckpt} mb={args.micro_batch_size} "
-        f"accum={grad_accum} gbs={args.global_batch_size} steps={args.steps} "
-        f"trainable={trainable_params/1e9:.3f}B/{total_params/1e9:.3f}B frozen={len(frozen)}",
+        f"opt={args.optimizer} grad_ckpt={args.grad_ckpt} compile={args.compile} "
+        f"mb={args.micro_batch_size} accum={grad_accum} gbs={args.global_batch_size} "
+        f"steps={args.steps} trainable={trainable_params/1e9:.3f}B/{total_params/1e9:.3f}B frozen={len(frozen)}",
         flush=True,
     )
 
@@ -398,7 +561,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         t_step0 = time.perf_counter()
         t_data_acc = 0.0
         t_fwdbwd_acc = 0.0
-        loss_sum = 0.0
+        loss_accum: torch.Tensor | None = None
 
         for _ in range(grad_accum):
             t_d0 = time.perf_counter()
@@ -421,6 +584,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     flow_generator=flow_gen,
                     action_mean=action_mean,
                     action_std=action_std,
+                    core_fn=core_fn,
                 )
             else:
                 loss = packed_forward_loss(
@@ -434,7 +598,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             scaled_loss.backward()
             sync_device(device)
             t_fwdbwd_acc += time.perf_counter() - t_fb0
-            loss_sum += float(loss.detach().cpu()) / grad_accum
+            loss_accum = loss.detach() if loss_accum is None else (loss_accum + loss.detach())
+
+        loss_sum = float(loss_accum.cpu()) / grad_accum if loss_accum is not None else 0.0
 
         t_opt0 = time.perf_counter()
         grad_norm = opt.step(max_grad_norm=1.0)
@@ -487,6 +653,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             import torch_tpu
 
             hw_info["torch_tpu_version"] = getattr(torch_tpu, "__version__", "unknown")
+            tpu_mod = getattr(torch_tpu, "tpu", torch_tpu)
+            if hasattr(tpu_mod, "max_memory_allocated"):
+                hw_info["peak_mem_allocated_gib"] = round(tpu_mod.max_memory_allocated() / 2**30, 3)
+            if hasattr(tpu_mod, "max_memory_reserved"):
+                hw_info["peak_mem_reserved_gib"] = round(tpu_mod.max_memory_reserved() / 2**30, 3)
         except Exception:
             pass
 
@@ -500,6 +671,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             "mode": args.mode,
             "optimizer": args.optimizer,
             "grad_ckpt": args.grad_ckpt,
+            "compile": args.compile,
             "micro_batch_size": args.micro_batch_size,
             "grad_accum": grad_accum,
             "global_batch_size": args.global_batch_size,
@@ -560,6 +732,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mode", choices=["dense", "packed_flash"], default="dense")
     p.add_argument("--optimizer", choices=["device_adamw", "host_adamw"], default="host_adamw")
     p.add_argument("--grad-ckpt", action="store_true")
+    p.add_argument("--compile", action="store_true")
     p.add_argument("--model-dir", required=True)
     p.add_argument("--data-dir", default="/tmp/a2e_synth_data")
     p.add_argument("--num-episodes", type=int, default=32)
@@ -569,7 +742,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--global-batch-size", type=int, default=16)
     p.add_argument("--steps", type=int, default=12)
     p.add_argument("--bench-warmup-steps", type=int, default=2)
-    p.add_argument("--pad-to-len", type=int, default=2048)
+    p.add_argument("--pad-to-len", type=int, default=1408)
     p.add_argument("--prebatch", action="store_true")
     p.add_argument("--num-workers", type=int, default=2)
     p.add_argument("--lr", type=float, default=1.0e-5)

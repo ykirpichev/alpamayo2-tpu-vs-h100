@@ -12,4 +12,5 @@ outputs/
 *.safetensors
 *.pt
 *.ckpt
+*.log
 .DS_Store

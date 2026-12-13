@@ -1,0 +1,190 @@
+{
+  "run_name": "tpu_v6e1_dense_mb2_gc_gbs16",
+  "model": "nvidia/Alpamayo2-Edge-Robotics",
+  "model_revision": "633166207f038c0f2f986b98bb2237e081f07c0d",
+  "hardware": {
+    "backend": "tpu",
+    "hostname": "a2e-tpu-12130949",
+    "torch_version": "2.13.0+cpu",
+    "device_name": "Cloud TPU v6e-1",
+    "torch_tpu_version": "unknown"
+  },
+  "config": {
+    "backend": "tpu",
+    "mode": "dense",
+    "optimizer": "host_adamw",
+    "grad_ckpt": true,
+    "compile": false,
+    "micro_batch_size": 2,
+    "grad_accum": 8,
+    "global_batch_size": 16,
+    "steps": 12,
+    "bench_warmup_steps": 2,
+    "pad_to_len": 1408,
+    "prebatch": true,
+    "full_history_only": true,
+    "lr": 1e-05,
+    "weight_decay": 0.1,
+    "seed": 43,
+    "num_episodes": 32,
+    "rows_per_episode": 24,
+    "dataset_samples": 704,
+    "trainable_params": 2319523059,
+    "total_params": 2634369779,
+    "frozen_tensors": 16,
+    "seq_lens_seen": [
+      1408
+    ],
+    "vis_patches_seen": [
+      9864
+    ]
+  },
+  "summary": {
+    "model_load_s": 3.83,
+    "first_step_s": 30.686,
+    "steady_median_step_s": 14.8491,
+    "steady_mean_step_s": 14.8528,
+    "steady_fwd_bwd_s": 7.3845,
+    "steady_opt_s": 7.4901,
+    "steady_data_s": 0.1036,
+    "steady_samples_per_s": 1.0775,
+    "steady_ms_per_sample": 928.07,
+    "initial_loss": 1.046004,
+    "final_loss": 0.33908,
+    "total_wall_s": 226.82
+  },
+  "steps": [
+    {
+      "step": 0,
+      "loss": 1.046004,
+      "grad_norm": 80.374146,
+      "lr": 0.0,
+      "step_s": 30.686,
+      "data_s": 0.0949,
+      "fwd_bwd_s": 20.9332,
+      "opt_s": 9.6565,
+      "samples_per_s": 0.5214
+    },
+    {
+      "step": 1,
+      "loss": 1.0279,
+      "grad_norm": 27.992052,
+      "lr": 1e-05,
+      "step_s": 13.6769,
+      "data_s": 0.1069,
+      "fwd_bwd_s": 7.1093,
+      "opt_s": 6.4594,
+      "samples_per_s": 1.1699
+    },
+    {
+      "step": 2,
+      "loss": 1.165828,
+      "grad_norm": 48.097317,
+      "lr": 1e-05,
+      "step_s": 14.1701,
+      "data_s": 0.1051,
+      "fwd_bwd_s": 6.8683,
+      "opt_s": 7.1952,
+      "samples_per_s": 1.1291
+    },
+    {
+      "step": 3,
+      "loss": 1.279282,
+      "grad_norm": 61.518791,
+      "lr": 9.999999830309616e-06,
+      "step_s": 14.4567,
+      "data_s": 0.1024,
+      "fwd_bwd_s": 7.3411,
+      "opt_s": 7.0119,
+      "samples_per_s": 1.1068
+    },
+    {
+      "step": 4,
+      "loss": 0.90572,
+      "grad_norm": 42.568272,
+      "lr": 9.999999321238478e-06,
+      "step_s": 15.0672,
+      "data_s": 0.1022,
+      "fwd_bwd_s": 7.4809,
+      "opt_s": 7.4827,
+      "samples_per_s": 1.0619
+    },
+    {
+      "step": 5,
+      "loss": 0.661726,
+      "grad_norm": 13.081392,
+      "lr": 9.99999847278662e-06,
+      "step_s": 14.8642,
+      "data_s": 0.1027,
+      "fwd_bwd_s": 7.1833,
+      "opt_s": 7.5768,
+      "samples_per_s": 1.0764
+    },
+    {
+      "step": 6,
+      "loss": 0.884281,
+      "grad_norm": 18.47814,
+      "lr": 9.999997284954099e-06,
+      "step_s": 14.7347,
+      "data_s": 0.1051,
+      "fwd_bwd_s": 7.5039,
+      "opt_s": 7.1243,
+      "samples_per_s": 1.0859
+    },
+    {
+      "step": 7,
+      "loss": 0.720238,
+      "grad_norm": 12.884486,
+      "lr": 9.999995757740998e-06,
+      "step_s": 14.0003,
+      "data_s": 0.1032,
+      "fwd_bwd_s": 6.9953,
+      "opt_s": 6.9005,
+      "samples_per_s": 1.1428
+    },
+    {
+      "step": 8,
+      "loss": 0.513561,
+      "grad_norm": 16.301033,
+      "lr": 9.99999389114742e-06,
+      "step_s": 15.5113,
+      "data_s": 0.104,
+      "fwd_bwd_s": 7.6224,
+      "opt_s": 7.7836,
+      "samples_per_s": 1.0315
+    },
+    {
+      "step": 9,
+      "loss": 0.485109,
+      "grad_norm": 11.634596,
+      "lr": 9.999991685173494e-06,
+      "step_s": 15.5486,
+      "data_s": 0.1045,
+      "fwd_bwd_s": 7.6029,
+      "opt_s": 7.84,
+      "samples_per_s": 1.029
+    },
+    {
+      "step": 10,
+      "loss": 0.317862,
+      "grad_norm": 3.96145,
+      "lr": 9.99998913981937e-06,
+      "step_s": 14.834,
+      "data_s": 0.1077,
+      "fwd_bwd_s": 7.2277,
+      "opt_s": 7.4974,
+      "samples_per_s": 1.0786
+    },
+    {
+      "step": 11,
+      "loss": 0.33908,
+      "grad_norm": 9.449727,
+      "lr": 9.999986255085225e-06,
+      "step_s": 15.3406,
+      "data_s": 0.1029,
+      "fwd_bwd_s": 7.428,
+      "opt_s": 7.8084,
+      "samples_per_s": 1.043
+    }
+  ]
+}

@@ -139,9 +139,61 @@ def run_h100_benchmarks(configs: list[dict]) -> list[dict]:
     return results
 
 
+@app.function(
+    image=image,
+    gpu="H100!",
+    cpu=8.0,
+    memory=65536,
+    timeout=3600,
+    volumes={CACHE_MOUNT: vol},
+)
+def run_strict_h100_benchmarks(configs: list[dict]) -> list[dict]:
+    return run_h100_benchmarks.local(configs)
+
+
 @app.local_entrypoint()
-def main(suite: str = "all", out_dir: str = "results") -> None:
-    if suite == "smoke":
+def main(suite: str = "all", out_dir: str = "results", strict_h100: bool = False) -> None:
+    if suite == "strict_h100":
+        strict_h100 = True
+        configs = [
+            {
+                "run_name": "h100_80g_dense_sdpa_pad1408_mb4_gbs16",
+                "mode": "dense",
+                "optimizer": "device_adamw",
+                "grad_ckpt": False,
+                "micro_batch_size": 4,
+                "global_batch_size": 16,
+                "steps": 12,
+                "bench_warmup_steps": 2,
+                "pad_to_len": 1408,
+                "prebatch": True,
+            },
+            {
+                "run_name": "h100_80g_packed_flash_mb4_gbs16",
+                "mode": "packed_flash",
+                "optimizer": "device_adamw",
+                "grad_ckpt": False,
+                "micro_batch_size": 4,
+                "global_batch_size": 16,
+                "steps": 12,
+                "bench_warmup_steps": 2,
+                "pad_to_len": 1408,
+                "prebatch": True,
+            },
+            {
+                "run_name": "h100_80g_packed_flash_mb4_gbs64",
+                "mode": "packed_flash",
+                "optimizer": "device_adamw",
+                "grad_ckpt": False,
+                "micro_batch_size": 4,
+                "global_batch_size": 64,
+                "steps": 5,
+                "bench_warmup_steps": 1,
+                "pad_to_len": 1408,
+                "prebatch": True,
+            },
+        ]
+    elif suite == "smoke":
         configs = [
             {
                 "run_name": "h100_dense_sdpa_mb4",
@@ -200,7 +252,8 @@ def main(suite: str = "all", out_dir: str = "results") -> None:
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    results = run_h100_benchmarks.remote(configs)
+    fn = run_strict_h100_benchmarks if strict_h100 else run_h100_benchmarks
+    results = fn.remote(configs)
     for res in results:
         path = out / f"{res['run_name']}.json"
         path.write_text(json.dumps(res, indent=2), encoding="utf-8")

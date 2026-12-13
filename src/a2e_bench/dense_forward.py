@@ -170,6 +170,72 @@ def _encode_action_tokens_indoor(
     return action_in_proj.out_norm(hidden).to(dtype)
 
 
+def _run_backbone_and_expert(
+    model: torch.nn.Module,
+    embeds: torch.Tensor,
+    attention_mask: torch.Tensor,
+    position_ids: torch.Tensor,
+    noisy: torch.Tensor,
+    flow_time: torch.Tensor,
+    target: torch.Tensor,
+    noise: torch.Tensor,
+    embodiment_id: torch.Tensor,
+    grad_ckpt: bool,
+) -> torch.Tensor:
+    """Pure static-shape backbone + action expert forward & MSE loss (zero host syncs, XLA-compilable)."""
+    device = embeds.device
+    bsz, seqlen, _ = embeds.shape
+    text = model.vlm.model.language_model
+
+    cos, sin = text.rotary_emb(embeds, position_ids)
+
+    valid = attention_mask.bool()  # (B, L)
+    causal = torch.tril(torch.ones((seqlen, seqlen), dtype=torch.bool, device=device))[None, None]
+    diag = torch.eye(seqlen, dtype=torch.bool, device=device)[None, None]
+    valid_k = valid[:, None, None, :]  # (B, 1, 1, L)
+    valid_q = valid[:, None, :, None]  # (B, 1, L, 1)
+    backbone_mask = (causal & valid_k) | (~valid_q & diag)
+
+    hidden = embeds
+    prefix_kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
+    num_layers = len(text.layers)
+    for idx, layer in enumerate(text.layers):
+        if idx == num_layers - 1:
+            _, k, v = _project_dense(layer, hidden, cos, sin)
+            prefix_kvs.append((k, v))
+            break
+        if grad_ckpt and hidden.requires_grad:
+            hidden, k, v = checkpoint(
+                _backbone_layer_step, layer, hidden, cos, sin, backbone_mask, use_reentrant=False
+            )
+        else:
+            hidden, k, v = _backbone_layer_step(layer, hidden, cos, sin, backbone_mask)
+        prefix_kvs.append((k, v))
+
+    valid_pos = torch.where(valid[None, :, :], position_ids, torch.zeros_like(position_ids))
+    next_position = valid_pos.max(dim=2).values.max(dim=0).values + 1  # (B,)
+
+    decoder = model.expert.expert
+    horizon = noisy.shape[1]
+    action_embeds = _encode_action_tokens_indoor(
+        model.expert.action_in_proj, noisy, flow_time, embodiment_id
+    )
+    steps = torch.arange(horizon, device=device)
+    exp_pos = (next_position[:, None] + steps[None, :])[None].expand(3, -1, -1)
+    exp_cos, exp_sin = decoder.rotary_emb(action_embeds, exp_pos)
+
+    action_valid = torch.ones((bsz, 1, horizon, horizon), dtype=torch.bool, device=device)
+    expert_mask = torch.cat([valid_k.expand(bsz, 1, horizon, seqlen), action_valid], dim=-1)
+
+    exp_hidden = action_embeds
+    for layer, (pk, pv) in zip(decoder.layers, prefix_kvs, strict=True):
+        exp_hidden = _expert_layer_step(layer, exp_hidden, exp_cos, exp_sin, pk, pv, expert_mask)
+    exp_hidden = decoder.norm(exp_hidden)
+    velocity = model.expert.action_out_proj(exp_hidden).to(noisy.dtype)
+
+    return ((velocity.float() - (target - noise)) ** 2).mean(dim=(1, 2)).mean()
+
+
 def dense_flow_matching_loss(
     model: torch.nn.Module,
     batch: dict[str, torch.Tensor],
@@ -180,6 +246,7 @@ def dense_flow_matching_loss(
     flow_generator: torch.Generator | None = None,
     action_mean: torch.Tensor | None = None,
     action_std: torch.Tensor | None = None,
+    core_fn: Any = None,
 ) -> torch.Tensor:
     """Compute exact flow-matching MSE loss with 100% static dense shapes (TPU-friendly).
 
@@ -191,6 +258,7 @@ def dense_flow_matching_loss(
         grad_ckpt: Apply activation checkpointing to each backbone decoder layer.
         flow_time / noise: Optional explicit flow samples for deterministic parity tests.
         action_mean / action_std: Optional pre-transferred (num_emb, 3) FP32 tensors.
+        core_fn: Optional compiled replacement for `_run_backbone_and_expert`.
     """
     input_ids = batch["input_ids"]
     attention_mask = batch["attention_mask"]
@@ -216,7 +284,6 @@ def dense_flow_matching_loss(
     vlm = model.vlm.model
     text = vlm.language_model
     embeds = text.embed_tokens(input_ids)  # (B, L, D)
-    # Cosmos3Edge vision encoder expects image_grid_thw (keep on CPU or device per model)
     images_out = vlm.get_image_features(batch["pixel_values"], batch["image_grid_thw"])
     if hasattr(images_out, "pooler_output"):
         images = torch.cat(images_out.pooler_output, dim=0).to(embeds.device, embeds.dtype)
@@ -245,57 +312,17 @@ def dense_flow_matching_loss(
             image_grid_thw=batch["image_grid_thw"],
             attention_mask=attention_mask,
         )
-    cos, sin = text.rotary_emb(embeds, position_ids)
 
-    # 3. Backbone causal + padding attention mask (diagonal kept True for padded queries -> no NaN)
-    valid = attention_mask.bool()  # (B, L)
-    causal = torch.tril(torch.ones((seqlen, seqlen), dtype=torch.bool, device=device))[None, None]
-    diag = torch.eye(seqlen, dtype=torch.bool, device=device)[None, None]
-    valid_k = valid[:, None, None, :]  # (B, 1, 1, L)
-    valid_q = valid[:, None, :, None]  # (B, 1, L, 1)
-    backbone_mask = (causal & valid_k) | (~valid_q & diag)
-
-    hidden = embeds
-    prefix_kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
-    num_layers = len(text.layers)
-    for idx, layer in enumerate(text.layers):
-        if idx == num_layers - 1:
-            # Final backbone layer: only K and V are read by the expert.
-            _, k, v = _project_dense(layer, hidden, cos, sin)
-            prefix_kvs.append((k, v))
-            break
-        if grad_ckpt and hidden.requires_grad:
-            hidden, k, v = checkpoint(
-                _backbone_layer_step, layer, hidden, cos, sin, backbone_mask, use_reentrant=False
-            )
-        else:
-            hidden, k, v = _backbone_layer_step(layer, hidden, cos, sin, backbone_mask)
-        prefix_kvs.append((k, v))
-
-    # Next rotary position after the last valid token (for left padding, last valid is seqlen - 1,
-    # but computing via masked max works for both left and right padding without host syncs).
-    valid_pos = torch.where(valid[None, :, :], position_ids, torch.zeros_like(position_ids))
-    next_position = valid_pos.max(dim=2).values.max(dim=0).values + 1  # (B,)
-
-    # 4. Action expert decoder
-    decoder = model.expert.expert
-    horizon = noisy.shape[1]
-    action_embeds = _encode_action_tokens_indoor(
-        model.expert.action_in_proj, noisy, flow_time, embodiment_id
+    runner = _run_backbone_and_expert if core_fn is None else core_fn
+    return runner(
+        model,
+        embeds,
+        attention_mask,
+        position_ids,
+        noisy,
+        flow_time,
+        target,
+        noise,
+        embodiment_id,
+        grad_ckpt,
     )
-    steps = torch.arange(horizon, device=device)
-    exp_pos = (next_position[:, None] + steps[None, :])[None].expand(3, -1, -1)
-    exp_cos, exp_sin = decoder.rotary_emb(action_embeds, exp_pos)
-
-    # Expert attends to all valid prefix tokens + all `horizon` action tokens (bidirectional)
-    action_valid = torch.ones((bsz, 1, horizon, horizon), dtype=torch.bool, device=device)
-    expert_mask = torch.cat([valid_k.expand(bsz, 1, horizon, seqlen), action_valid], dim=-1)
-
-    exp_hidden = action_embeds
-    for layer, (pk, pv) in zip(decoder.layers, prefix_kvs, strict=True):
-        exp_hidden = _expert_layer_step(layer, exp_hidden, exp_cos, exp_sin, pk, pv, expert_mask)
-    exp_hidden = decoder.norm(exp_hidden)
-    velocity = model.expert.action_out_proj(exp_hidden).to(noisy.dtype)
-
-    loss = ((velocity.float() - (target - noise)) ** 2).mean(dim=(1, 2)).mean()
-    return loss

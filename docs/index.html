@@ -1,0 +1,1524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alpamayo 2 Edge (2.6B VLA): Cloud TPU v6e-1 vs Modal H100 80GB — Quality &amp; Performance Study</title>
+  <meta name="description" content="Reproducible supervised fine-tuning quality, numerical parity, throughput, latency breakdown, and multi-camera scaling study of NVIDIA Alpamayo 2 Edge (1-Camera Robotics & 6-Camera AV, 2.6B VLA) on Google Cloud TPU v6e-1 vs strict Modal H100 80GB.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --paper: #f3efe6;
+      --paper-deep: #eae3d5;
+      --surface: #fbf8f2;
+      --surface-alt: #f6f2e9;
+      --ink: #1a1815;
+      --ink-soft: #433e36;
+      --muted: #686155;
+      --rule: #dcd4c3;
+      --rule-strong: #c5baa4;
+      --emerald: #0f6b4c;
+      --emerald-dark: #0a4f38;
+      --emerald-soft: #e4f1eb;
+      --emerald-border: #a8d5c2;
+      --terracotta: #b85c28;
+      --terracotta-soft: #f8ece4;
+      --terracotta-border: #e4bfa8;
+      --slate: #244f7c;
+      --slate-soft: #e8f0f8;
+      --code-bg: #221f1b;
+      --code-fg: #f3efe6;
+      --shadow: 0 2px 12px rgba(26, 24, 21, 0.05);
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(243, 239, 230, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--rule);
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 11px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      text-decoration: none;
+      color: var(--ink);
+      font-family: "Fraunces", Georgia, serif;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 3px var(--emerald-soft);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .nav-links a {
+      color: var(--ink-soft);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+    .nav-links a:hover { color: var(--emerald); }
+    .nav-links .nav-ext {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--rule-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+    .nav-links .nav-ext:hover {
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+
+    /* Main Layout */
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 44px 22px 84px;
+    }
+
+    /* Hero Header */
+    .hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--emerald);
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-border);
+      padding: 4px 11px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-weight: 600;
+      font-size: clamp(30px, 4.3vw, 46px);
+      line-height: 1.13;
+      letter-spacing: -0.025em;
+      margin: 0 0 14px;
+      color: var(--ink);
+      max-width: 980px;
+    }
+    .hero-sub {
+      font-size: 17px;
+      line-height: 1.6;
+      color: var(--ink-soft);
+      max-width: 880px;
+      margin: 0 0 22px;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      align-items: center;
+    }
+    .pill-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .pill-primary {
+      background: var(--emerald);
+      color: #ffffff;
+      border: 1px solid var(--emerald);
+    }
+    .pill-primary:hover { background: var(--emerald-dark); }
+    .pill-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--rule-strong);
+    }
+    .pill-secondary:hover { border-color: var(--emerald); color: var(--emerald); }
+    .meta-tag {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    /* Headings & Text */
+    section { margin-top: 52px; scroll-margin-top: 72px; }
+    h2 {
+      font-family: "Fraunces", Georgia, serif;
+      font-weight: 600;
+      font-size: clamp(23px, 2.7vw, 30px);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+      color: var(--ink);
+    }
+    h3 {
+      font-family: "Fraunces", Georgia, serif;
+      font-weight: 600;
+      font-size: 20px;
+      line-height: 1.25;
+      margin: 30px 0 10px;
+      color: var(--ink);
+    }
+    p { margin: 10px 0; max-width: 850px; color: var(--ink-soft); }
+    p strong { color: var(--ink); }
+    a { color: var(--emerald); text-underline-offset: 2px; }
+    code {
+      font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.87em;
+      background: var(--paper-deep);
+      color: var(--ink);
+      padding: 1.5px 5.5px;
+      border-radius: 4px;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+      gap: 14px;
+      margin-top: 26px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-top: 4px solid var(--emerald);
+      border-radius: var(--radius);
+      padding: 16px 18px 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .kpi-card.accent-terra { border-top-color: var(--terracotta); }
+    .kpi-card.accent-slate { border-top-color: var(--slate); }
+    .kpi-label {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .kpi-value {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 31px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--emerald);
+    }
+    .kpi-card.accent-terra .kpi-value { color: var(--terracotta); }
+    .kpi-card.accent-slate .kpi-value { color: var(--slate); }
+    .kpi-sub {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .kpi-note {
+      font-size: 12.8px;
+      line-height: 1.48;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Callouts */
+    .callout {
+      margin: 22px 0;
+      padding: 16px 20px;
+      border-radius: var(--radius);
+      border: 1px solid var(--emerald-border);
+      border-left: 4px solid var(--emerald);
+      background: var(--emerald-soft);
+    }
+    .callout.terra {
+      background: var(--terracotta-soft);
+      border-color: var(--terracotta-border);
+      border-left-color: var(--terracotta);
+    }
+    .callout-title {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.01em;
+      margin-bottom: 5px;
+      color: var(--ink);
+    }
+    .callout p { margin: 5px 0; max-width: none; font-size: 14.2px; }
+
+    /* Task Filter Bar */
+    .filter-bar {
+      display: inline-flex;
+      gap: 6px;
+      padding: 5px;
+      background: var(--paper-deep);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      margin: 14px 0 8px;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-soft);
+      font-family: "IBM Plex Sans", sans-serif;
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .filter-btn:hover { color: var(--ink); }
+    .filter-btn.active {
+      background: var(--surface);
+      color: var(--emerald);
+      border-color: var(--rule-strong);
+      box-shadow: 0 1px 4px rgba(26, 24, 21, 0.06);
+    }
+    .task-panel.is-hidden { display: none; }
+
+    /* Spec Strip */
+    .spec-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin: 12px 0 18px;
+      padding: 11px 14px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--ink-soft);
+    }
+    .spec-item strong { color: var(--ink); }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 16px 0 10px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.3px;
+      font-variant-numeric: tabular-nums;
+    }
+    thead th {
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-weight: 600;
+      text-align: right;
+      padding: 10px 11px;
+      border-bottom: 1px solid var(--rule-strong);
+      white-space: nowrap;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+    thead th:first-child, tbody td:first-child,
+    thead th.left, tbody td.left {
+      text-align: left;
+    }
+    tbody td {
+      padding: 9px 11px;
+      text-align: right;
+      border-bottom: 1px solid var(--rule);
+      white-space: nowrap;
+      color: var(--ink-soft);
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: rgba(15, 107, 76, 0.035); }
+    tbody tr.row-highlight { background: rgba(15, 107, 76, 0.075); }
+    tbody tr.row-highlight:hover { background: rgba(15, 107, 76, 0.11); }
+    tbody tr.row-h200 { background: rgba(184, 92, 40, 0.04); }
+    td.mono {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12.1px;
+      color: var(--ink);
+    }
+    td.strong { font-weight: 700; color: var(--ink); }
+    td.win { font-weight: 700; color: var(--emerald); }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-tpu { background: var(--slate-soft); color: var(--slate); }
+    .badge-h100 { background: var(--emerald-soft); color: var(--emerald-dark); }
+    .badge-h200 { background: var(--terracotta-soft); color: var(--terracotta); }
+
+    .table-note {
+      font-size: 12.8px;
+      color: var(--muted);
+      margin: 6px 0 18px;
+      max-width: 960px;
+    }
+
+    /* Figures */
+    figure {
+      margin: 22px 0 26px;
+      background: #ffffff;
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      padding: 14px 14px 12px;
+      box-shadow: var(--shadow);
+    }
+    figure img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 5px;
+    }
+    figcaption {
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid #ece7dc;
+      font-size: 13.2px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    figcaption strong { color: var(--ink); }
+
+    /* Engineering Cards */
+    .eng-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(305px, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+    .eng-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .eng-num {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--terracotta);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 5px;
+    }
+    .eng-card h4 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0 0 7px;
+      color: var(--ink);
+    }
+    .eng-card p {
+      margin: 0;
+      font-size: 13.8px;
+      line-height: 1.55;
+      color: var(--ink-soft);
+    }
+
+    /* Collapsible Cost Sensitivity Appendix */
+    details.appendix {
+      margin-top: 34px;
+      background: var(--surface);
+      border: 1px solid var(--rule-strong);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      box-shadow: var(--shadow);
+    }
+    details.appendix summary {
+      cursor: pointer;
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--ink);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    details.appendix summary::-webkit-details-marker { display: none; }
+    details.appendix summary::after {
+      content: "+ Expand";
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12px;
+      color: var(--emerald);
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-border);
+      flex-shrink: 0;
+    }
+    details.appendix[open] summary::after { content: "− Collapse"; }
+    .appendix-body {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--rule);
+    }
+
+    /* Code Blocks */
+    pre {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.8px;
+      line-height: 1.6;
+      margin: 14px 0 20px;
+    }
+    pre code {
+      background: none;
+      color: inherit;
+      padding: 0;
+      font-size: inherit;
+    }
+    .code-comment { color: #a79e8d; }
+
+    /* Lists */
+    ul.clean-list {
+      padding-left: 20px;
+      margin: 12px 0 18px;
+      max-width: 860px;
+    }
+    ul.clean-list li {
+      margin: 8px 0;
+      color: var(--ink-soft);
+    }
+    ul.clean-list li strong { color: var(--ink); }
+
+    /* Footer */
+    footer {
+      margin-top: 64px;
+      padding-top: 22px;
+      border-top: 1px solid var(--rule);
+      font-size: 13.2px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    footer a { color: var(--ink-soft); }
+    footer a:hover { color: var(--emerald); }
+
+    @media (max-width: 680px) {
+      .topbar-inner { padding: 10px 14px; }
+      main { padding: 28px 14px 60px; }
+      .nav-links { gap: 10px; font-size: 12.5px; }
+      .kpi-value { font-size: 27px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Alpamayo 2 Edge · TPU v6e vs H100</span>
+      </a>
+      <nav class="nav-links" aria-label="Section navigation">
+        <a href="#cross-task">Scaling</a>
+        <a href="#robotics">1-Cam Robotics</a>
+        <a href="#av6cam">6-Cam AV</a>
+        <a href="#engineering">TPU Engineering</a>
+        <a href="#methodology">Methodology</a>
+        <a class="nav-ext" href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-ext" href="https://ykirpichev.github.io/" target="_blank" rel="noopener">All Studies</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="hero">
+      <div class="eyebrow">TPU Builders Study · Dec 2026</div>
+      <h1>Alpamayo 2 Edge (2.6B VLA): Quality, Parity &amp; Performance on Cloud TPU v6e-1 vs Modal H100 80GB</h1>
+      <p class="hero-sub">
+        A reproducible supervised fine-tuning (SFT) quality and systems performance study comparing
+        <strong>1-Camera Robotics</strong> (<code>nvidia/Alpamayo2-Edge-Robotics</code>, 2.634B) and
+        <strong>6-Camera Autonomous Driving</strong> (<code>nvidia/Alpamayo2-Edge</code>, 2.651B) on a single
+        <strong>Google Cloud TPU v6e-1</strong> (32 GB HBM, TorchTPU) vs <strong>strict NVIDIA H100 80GB HBM3</strong>
+        (Modal) across 17 verified runs — measuring convergence parity, step latency breakdown, XLA compilation, memory limits, and multi-camera scaling.
+      </p>
+      <div class="hero-meta">
+        <a class="pill-link pill-primary" href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100" target="_blank" rel="noopener">View Code &amp; Raw JSONs</a>
+        <a class="pill-link pill-secondary" href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100/blob/main/results/report.md" target="_blank" rel="noopener">Full Markdown Report</a>
+        <a class="pill-link pill-secondary" href="https://ykirpichev.github.io/" target="_blank" rel="noopener">ykirpichev.github.io</a>
+        <span class="meta-tag">17 verified runs · 16/16 unit tests passing</span>
+      </div>
+
+      <div class="kpi-grid" aria-label="Headline quality and performance metrics">
+        <div class="kpi-card">
+          <div class="kpi-label">Training Quality · 6-Cam AV GBS=64</div>
+          <div class="kpi-value">0.000135</div>
+          <div class="kpi-sub">Final loss diff: TPU vs Strict H100</div>
+          <div class="kpi-note">
+            Compiled TPU v6e-1 matches H100 <code>hf_flash</code> step-for-step (<code>1.3861→1.3095</code> vs <code>1.3870→1.3094</code>; VLM CE diff <code>0.000671</code>, Expert FM diff <code>0.000806</code>). 1-Cam Robotics <code>GBS=64</code> final diff: <code>0.0007</code>.
+          </div>
+        </div>
+        <div class="kpi-card accent-slate">
+          <div class="kpi-label">Multi-Camera Scaling Shift</div>
+          <div class="kpi-value">0.16× → 0.30×</div>
+          <div class="kpi-sub">Raw TPU / H100 throughput ratio nearly doubles</div>
+          <div class="kpi-note">
+            6 cameras (22 frames, <code>L=3,584</code>) drop H100 <strong>3.56×</strong> at <code>GBS=64</code> (<code>10.24→2.87</code> samp/s, forced to <code>MB=1</code>), while TPU v6e-1 drops only <strong>1.92×</strong> (<code>1.67→0.87</code> samp/s).
+          </div>
+        </div>
+        <div class="kpi-card accent-terra">
+          <div class="kpi-label">XLA Compilation Win</div>
+          <div class="kpi-value">+32.7%</div>
+          <div class="kpi-sub">6-Cam AV fwd+bwd speedup via <code>torch.compile</code></div>
+          <div class="kpi-note">
+            <code>torch.compile(backend="tpu")</code> cuts 6-Cam AV fwd+bwd from <code>22.60s→17.04s</code> (<code>+22.6%</code> end-to-end, <code>420→219</code> graphs) and 1-Cam Robotics fwd+bwd by <strong>+12.9%</strong> (<code>7.38s→6.54s</code>, <code>427–432→165</code> graphs).
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Single-Chip 32 GB HBM Fit</div>
+          <div class="kpi-value">8.3% opt</div>
+          <div class="kpi-sub">Host AdamW share on 6-Cam AV (GBS=64)</div>
+          <div class="kpi-note">
+            Both 2.6B VLAs fit on 1× 32 GB TPU v6e-1 via Vision+LLM+Expert grad checkpointing + flat-packed <code>HostMasterAdamW</code>, shrinking optimizer share from <code>50.4%</code> (Robotics <code>GBS=16</code>) to <code>8.3%</code> (AV <code>GBS=64</code>).
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 1: Cross-Task Comparison -->
+    <section id="cross-task">
+      <h2>1. Multi-Camera Scaling: How 1-Camera Robotics → 6-Camera AV Shifts Performance</h2>
+      <p>
+        Scaling from single-camera indoor robotics (<strong>8 frames, 1,233 visual tokens / 4,932 raw patches, L=1,408</strong>) to
+        6-camera surround autonomous driving (<strong>22 RGB frames, 2,892 visual tokens / 11,568 raw patches, L=3,584</strong>)
+        multiplies visual patches by <strong>2.35×</strong> and sequence length by <strong>2.55×</strong> (~6× quadratic attention work).
+        Crucially, this workload shift impacts 80 GB H100 and 32 GB TPU v6e-1 asymmetrically:
+      </p>
+      <ul class="clean-list">
+        <li>
+          <strong>1-Camera Robotics favors H100's 80 GB HBM headroom:</strong> H100 fits <code>MB=4</code> <code>packed_flash</code>
+          <em>without</em> gradient checkpointing (72.5 GiB reserved) at <strong>10.24 samp/s</strong> (97.7 ms/sample). Meanwhile, 32 GB
+          TPU v6e-1 requires dual vision+LLM activation checkpointing (~33% recompute) and smaller micro-batches, achieving
+          <strong>1.67 samp/s</strong> raw at <code>GBS=64</code> (597 ms/sample; <code>0.16×</code> of H100) and projecting
+          <strong>2.38 samp/s</strong> compiled at official <code>GBS=1024</code> (<code>0.23×</code> of H100; <code>0.27×</code> vs H100 dense SDPA).
+        </li>
+        <li>
+          <strong>6-Camera AV narrows the per-chip gap nearly 2× (<code>0.16× → 0.30×</code> raw):</strong> With 22 frames and <code>L=3,584</code>,
+          even 80 GB H100 is forced down to <code>MB=1</code> (65.1–70.3 GiB reserved), dropping H100 throughput <strong>3.56×</strong> at
+          <code>GBS=64</code> (<code>10.24 → 2.87 samp/s</code>, 348 ms/sample; <code>2.91 samp/s</code> peak at <code>GBS=16</code>).
+          On TPU v6e-1, heavier <code>L=3,584</code> compute saturates the v6e MXU and amortizes <code>HostMasterAdamW</code> down to just
+          <strong>8.3%</strong> of step time — so TPU direct <code>GBS=64</code> throughput drops only <strong>1.92×</strong>
+          (<code>1.67 → 0.87 samp/s</code>, 1,146 ms/sample; <code>0.304×</code> of H100 <code>hf_flash</code> at <code>GBS=64</code> and
+          <code>0.34×</code> of H100 dense SDPA).
+        </li>
+      </ul>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Task</th>
+              <th class="left">Platform &amp; Mode</th>
+              <th class="left">Best Run (Raw / Official-GBS)</th>
+              <th>Seq Len</th>
+              <th>Vis Tokens / Patches</th>
+              <th>Raw samp/s</th>
+              <th>Latency (ms/samp)</th>
+              <th>Opt %</th>
+              <th>Official-GBS samp/s</th>
+              <th>TPU / H100 Ratio</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-highlight">
+              <td class="strong">1-Cam Robotics</td>
+              <td class="left"><span class="badge badge-tpu">TPU v6e-1 · dense</span></td>
+              <td class="left mono">mb4_gc_gbs64 / mb2_gc_compile_gbs16</td>
+              <td>1,408</td>
+              <td>1,233 / 4,932</td>
+              <td class="strong">1.67</td>
+              <td>597.1</td>
+              <td>15.9%</td>
+              <td class="strong">2.38</td>
+              <td class="win">0.16× raw · 0.23× proj</td>
+            </tr>
+            <tr>
+              <td>1-Cam Robotics</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 · dense SDPA</span></td>
+              <td class="left mono">h100_80g_dense_sdpa_pad1408_mb4_gbs16</td>
+              <td>1,408</td>
+              <td>1,233 / 4,932</td>
+              <td>8.59</td>
+              <td>116.4</td>
+              <td>3.4%</td>
+              <td>8.89</td>
+              <td>same-algo ref</td>
+            </tr>
+            <tr>
+              <td>1-Cam Robotics</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 · FlashAttn-2</span></td>
+              <td class="left mono">packed_flash_mb4_gbs64 / ..._gbs16</td>
+              <td>1,395</td>
+              <td>1,233 / 4,932</td>
+              <td class="strong">10.24</td>
+              <td>97.7</td>
+              <td>1.0%</td>
+              <td class="strong">10.46</td>
+              <td>1.00× baseline</td>
+            </tr>
+            <tr class="row-highlight">
+              <td class="strong">6-Cam AV</td>
+              <td class="left"><span class="badge badge-tpu">TPU v6e-1 · dense compile</span></td>
+              <td class="left mono">av6cam_dense_mb1_gc_compile_gbs64</td>
+              <td>3,584</td>
+              <td>2,892 / 11,568</td>
+              <td class="strong">0.87</td>
+              <td>1,146.4</td>
+              <td class="win">8.3%</td>
+              <td class="strong">0.87</td>
+              <td class="win">0.30× raw · 0.30× GBS=64</td>
+            </tr>
+            <tr>
+              <td>6-Cam AV</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 · dense SDPA</span></td>
+              <td class="left mono">av6cam_dense_sdpa_pad3584_mb1_gbs16</td>
+              <td>3,584</td>
+              <td>2,892 / 11,568</td>
+              <td>2.60</td>
+              <td>384.6</td>
+              <td>1.2%</td>
+              <td>2.62</td>
+              <td>same-algo ref</td>
+            </tr>
+            <tr>
+              <td>6-Cam AV</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 · FlashAttn-2</span></td>
+              <td class="left mono">av6cam_hf_flash_mb1_gbs16 / ..._gbs64</td>
+              <td>3,415</td>
+              <td>2,892 / 11,568</td>
+              <td class="strong">2.91</td>
+              <td>344.0</td>
+              <td>1.3%</td>
+              <td class="strong">2.93</td>
+              <td>1.00× baseline</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">
+        Official recipe GBS: <code>1024</code> for 1-Cam Robotics (<code>sft_indoor.yaml</code>), <code>64</code> for 6-Cam AV (<code>sft_base.yaml</code>).
+        Direct <code>GBS=64</code> H100 AV run (<code>h100_80g_av6cam_hf_flash_mb1_gbs64</code>) measured <code>2.8707 samp/s</code> (348.35 ms/sample, 0.3% opt), giving a direct <code>GBS=64</code> speed ratio of <strong>0.304×</strong> (<code>0.8723 / 2.8707</code>).
+      </p>
+
+      <figure>
+        <img src="charts/robotics_vs_av_comparison.png" alt="Throughput scaling and per-sample latency breakdown comparing Cloud TPU v6e-1 and strict Modal H100 80GB across 1-Camera Robotics and 6-Camera AV">
+        <figcaption>
+          <strong>Figure 1 — Performance &amp; Latency Scaling (1-Cam Robotics vs 6-Cam AV).</strong> Left: steady-state throughput (<code>samp/s</code>) across raw best, official-GBS amortized, H100 Dense SDPA, and H100 FlashAttention-2. Right: per-sample latency decomposition (<code>ms/sample</code>) showing <code>torch.compile</code> fwd+bwd savings and how <code>HostMasterAdamW</code> shrinks from 50.4% (Robotics <code>GBS=16</code>) to 8.3% (6-Cam AV <code>GBS=64</code>).
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Task Filter Controls -->
+    <div id="task-view-controls" style="margin-top: 42px;">
+      <div class="meta-tag" style="margin-bottom: 4px;">Interactive View Filter</div>
+      <div class="filter-bar" role="tablist" aria-label="Filter detailed task sections">
+        <button class="filter-btn active" type="button" data-filter="all" role="tab" aria-selected="true">Show Both Tasks</button>
+        <button class="filter-btn" type="button" data-filter="robotics" role="tab" aria-selected="false">1-Camera Robotics Only</button>
+        <button class="filter-btn" type="button" data-filter="av6cam" role="tab" aria-selected="false">6-Camera AV Only</button>
+      </div>
+    </div>
+
+    <!-- Section 2: 1-Camera Robotics -->
+    <section id="robotics" class="task-panel" data-task="robotics">
+      <h2>2. Task 1: 1-Camera Robotics (<code>Alpamayo2-Edge-Robotics</code>)</h2>
+      <div class="spec-strip">
+        <span class="spec-item"><strong>Model:</strong> <code>nvidia/Alpamayo2-Edge-Robotics</code> (rev <code>633166207f03</code>)</span>
+        <span class="spec-item"><strong>Params:</strong> 2,319,523,059 trainable / 2,634,369,779 total (16 frozen)</span>
+        <span class="spec-item"><strong>Input:</strong> 1 cam × 8 frames (1280×720), 1,233 vis tokens / 4,932 patches, <code>L=1,408</code></span>
+        <span class="spec-item"><strong>Forward Parity (H100):</strong> dense <code>0.011739</code> vs packed <code>0.010739</code> (<code>abs_diff=0.001000</code>)</span>
+      </div>
+
+      <h3>Measured Throughput, Latency Breakdown &amp; Convergence Quality</h3>
+      <p>
+        All 10 Robotics runs use BF16 compute + FP32 master weights with identical flow-matching MSE loss and per-module AdamW LRs to
+        <code>sft_indoor.yaml</code>. Raw measured steady-state throughput and projected official <code>GBS=1024</code> throughput are shown in separate columns.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th class="left">Platform Group</th>
+              <th class="left">Mode &amp; Flags</th>
+              <th>MB / GBS</th>
+              <th>1st Step (s)</th>
+              <th>Steady (s)</th>
+              <th>Fwd+Bwd (s)</th>
+              <th>Opt (s)</th>
+              <th>Opt %</th>
+              <th>Raw samp/s</th>
+              <th>ms / samp</th>
+              <th>Proj GBS=1024</th>
+              <th>Loss (start → end)</th>
+              <th>Peak Mem (GiB)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-highlight">
+              <td class="mono">tpu_v6e1_dense_mb2_gc_compile_gbs16</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=1408, gc, compile)</td>
+              <td>2 / 16</td>
+              <td>110.56</td>
+              <td>11.83</td>
+              <td>6.54</td>
+              <td>5.34</td>
+              <td>45.1%</td>
+              <td class="strong">1.35</td>
+              <td>739.7</td>
+              <td class="win">2.38</td>
+              <td>0.9707 → 0.3215</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">tpu_v6e1_dense_mb2_gc_gbs16</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=1408, gc)</td>
+              <td>2 / 16</td>
+              <td>30.69</td>
+              <td>14.85</td>
+              <td>7.38</td>
+              <td>7.49</td>
+              <td>50.4%</td>
+              <td>1.08</td>
+              <td>928.1</td>
+              <td>2.10</td>
+              <td>1.0460 → 0.3391</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">tpu_v6e1_dense_mb4_gc_gbs16</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=1408, gc)</td>
+              <td>4 / 16</td>
+              <td>73.96</td>
+              <td>14.33</td>
+              <td>7.90</td>
+              <td>6.34</td>
+              <td>44.3%</td>
+              <td>1.12</td>
+              <td>895.5</td>
+              <td>1.98</td>
+              <td>1.0500 → 0.3567</td>
+              <td>-</td>
+            </tr>
+            <tr class="row-highlight">
+              <td class="mono">tpu_v6e1_dense_mb4_gc_gbs64</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=1408, gc)</td>
+              <td>4 / 64</td>
+              <td>65.67</td>
+              <td>38.22</td>
+              <td>31.95</td>
+              <td>6.08</td>
+              <td>15.9%</td>
+              <td class="win">1.67</td>
+              <td>597.1</td>
+              <td>1.96</td>
+              <td>1.2572 → 0.5664</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_dense_sdpa_pad1408_mb4_gbs16</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>dense</code> (pad=1408)</td>
+              <td>4 / 16</td>
+              <td>2.28</td>
+              <td>1.86</td>
+              <td>1.77</td>
+              <td>0.06</td>
+              <td>3.4%</td>
+              <td>8.59</td>
+              <td>116.4</td>
+              <td>8.89</td>
+              <td>1.0615 → 0.3217</td>
+              <td>69.6 / 72.1</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_packed_flash_mb4_gbs16</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>packed_flash</code></td>
+              <td>4 / 16</td>
+              <td>1.86</td>
+              <td>1.59</td>
+              <td>1.50</td>
+              <td>0.06</td>
+              <td>3.9%</td>
+              <td>10.06</td>
+              <td>99.4</td>
+              <td class="strong">10.46</td>
+              <td>1.0587 → 0.3171</td>
+              <td>66.1 / 72.5</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_packed_flash_mb4_gbs64</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>packed_flash</code></td>
+              <td>4 / 64</td>
+              <td>6.70</td>
+              <td>6.25</td>
+              <td>6.06</td>
+              <td>0.07</td>
+              <td>1.0%</td>
+              <td class="strong">10.24</td>
+              <td>97.7</td>
+              <td>10.34</td>
+              <td>1.2642 → 0.5657</td>
+              <td>66.1 / 72.7</td>
+            </tr>
+            <tr class="row-h200">
+              <td class="mono">h100_dense_sdpa_mb4_gbs16</td>
+              <td class="left"><span class="badge badge-h200">Modal H200 (auto)</span></td>
+              <td class="left"><code>dense</code> (pad=2048)</td>
+              <td>4 / 16</td>
+              <td>2.90</td>
+              <td>2.24</td>
+              <td>2.14</td>
+              <td>0.06</td>
+              <td>2.6%</td>
+              <td>7.14</td>
+              <td>140.0</td>
+              <td>7.33</td>
+              <td>1.0615 → 0.3285</td>
+              <td>76.5 / 79.1</td>
+            </tr>
+            <tr class="row-h200">
+              <td class="mono">h100_dense_sdpa_mb8_gc_gbs16</td>
+              <td class="left"><span class="badge badge-h200">Modal H200 (auto)</span></td>
+              <td class="left"><code>dense</code> (pad=2048, gc)</td>
+              <td>8 / 16</td>
+              <td>2.81</td>
+              <td>2.38</td>
+              <td>2.29</td>
+              <td>0.06</td>
+              <td>2.4%</td>
+              <td>6.74</td>
+              <td>148.4</td>
+              <td>6.90</td>
+              <td>1.0615 → 0.3149</td>
+              <td>81.6 / 83.8</td>
+            </tr>
+            <tr class="row-h200">
+              <td class="mono">h100_packed_flash_mb4_gbs16</td>
+              <td class="left"><span class="badge badge-h200">Modal H200 (auto)</span></td>
+              <td class="left"><code>packed_flash</code></td>
+              <td>4 / 16</td>
+              <td>2.62</td>
+              <td>1.58</td>
+              <td>1.49</td>
+              <td>0.06</td>
+              <td>3.6%</td>
+              <td>10.10</td>
+              <td>99.1</td>
+              <td>10.46</td>
+              <td>1.0587 → 0.3193</td>
+              <td>66.1 / 72.5</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">
+        <strong>Empirical Amortization Check (<code>GBS=16 → 64</code>):</strong> TPU <code>mb4_gc_gbs16</code> (1.12 samp/s) predicts <code>1.67 samp/s</code> at <code>GBS=64</code> vs actual measured <code>1.67 samp/s</code> (<strong>-0.2% delta</strong>). Strict H100 <code>packed_flash_mb4_gbs16</code> (10.06 samp/s) predicts <code>10.36 samp/s</code> vs actual <code>10.24 samp/s</code> (<strong>+1.2% delta</strong>).
+        <strong>Compile impact:</strong> <code>mb2_gc_compile</code> cuts fwd+bwd from <code>7.38s → 6.54s</code> (<strong>+12.9%</strong> fwd+bwd throughput) and reduces XLA compilations from <code>427–432 → 165</code>.
+      </p>
+
+      <figure>
+        <img src="charts/loss_curves.png" alt="1-Camera Robotics SFT flow-matching MSE loss curves across Cloud TPU v6e-1, strict Modal H100 80GB, and Modal H200">
+        <figcaption>
+          <strong>Figure 2 — 1-Camera Robotics Convergence Parity.</strong> Eager TPU v6e-1 overlaps strict H100 80GB and H200 across all steps at both <code>GBS=16</code> (<code>1.0460→0.3391</code> vs <code>1.0615→0.3217</code>, max_abs <code>0.0364</code>) and <code>GBS=64</code> (<code>1.2572→0.5664</code> vs <code>1.2642→0.5657</code>, max_abs <code>0.0070</code>, final diff <code>0.0007</code>). Compiled TPU <code>mb2_gc_compile</code> draws a different stochastic flow-matching noise trace under Dynamo while converging cleanly to <code>0.3215</code>.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Section 3: 6-Camera AV -->
+    <section id="av6cam" class="task-panel" data-task="av6cam">
+      <h2>3. Task 2: 6-Camera Autonomous Driving (<code>Alpamayo2-Edge</code>)</h2>
+      <div class="spec-strip">
+        <span class="spec-item"><strong>Model:</strong> <code>nvidia/Alpamayo2-Edge</code> (rev <code>b92b6aa326bd</code>, <code>gated: False</code>)</span>
+        <span class="spec-item"><strong>Params:</strong> 2,651,163,378 / 2,651,163,378 trainable (0 frozen)</span>
+        <span class="spec-item"><strong>Input:</strong> 6 surround cams × 22 RGB frames (2,892 vis tokens / 11,568 patches, <code>L=3,584</code>)</span>
+        <span class="spec-item"><strong>Forward Parity (H100):</strong> dense <code>1.266458</code> vs native HF <code>1.265873</code> (<code>abs_diff=0.000585</code>; VLM CE <code>0.000373</code>, Expert <code>0.000212</code>)</span>
+      </div>
+
+      <h3>Measured Throughput, Latency Breakdown &amp; Joint Loss Convergence</h3>
+      <p>
+        All 7 verified 6-camera AV runs train the full 2.651B <code>nvidia/Alpamayo2-Edge</code> model with joint VLM CoC/trajectory CE
+        and detached-KV diffusion trajectory expert flow-matching loss (<code>sft_base.yaml</code>). The fastest TPU v6e-1 run
+        (<code>tpu_v6e1_av6cam_dense_mb1_gc_compile_gbs64</code>) is <strong>directly measured at official <code>GBS=64</code></strong>.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th class="left">Platform Group</th>
+              <th class="left">Mode &amp; Flags</th>
+              <th>MB / GBS</th>
+              <th>1st Step (s)</th>
+              <th>Steady (s)</th>
+              <th>Fwd+Bwd (s)</th>
+              <th>Opt (s)</th>
+              <th>Opt %</th>
+              <th>Raw samp/s</th>
+              <th>ms / samp</th>
+              <th>Proj GBS=64</th>
+              <th>Loss (start → end)</th>
+              <th>Peak Mem (GiB)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-highlight">
+              <td class="mono">tpu_v6e1_av6cam_dense_mb1_gc_compile_gbs64</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=3584, gc, compile)</td>
+              <td>1 / 64</td>
+              <td>170.96</td>
+              <td>73.37</td>
+              <td>66.51</td>
+              <td>6.12</td>
+              <td class="win">8.3%</td>
+              <td class="win">0.87</td>
+              <td>1,146.4</td>
+              <td class="win">0.87</td>
+              <td>1.3861 → 1.3095</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">tpu_v6e1_av6cam_dense_mb1_gc_compile_gbs16</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=3584, gc, compile)</td>
+              <td>1 / 16</td>
+              <td>122.87</td>
+              <td>23.90</td>
+              <td>17.04</td>
+              <td>6.65</td>
+              <td>27.8%</td>
+              <td>0.67</td>
+              <td>1,493.9</td>
+              <td>0.85</td>
+              <td>1.4300 → 1.0886</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">tpu_v6e1_av6cam_dense_mb1_gc_gbs16</td>
+              <td class="left"><span class="badge badge-tpu">Cloud TPU v6e-1</span></td>
+              <td class="left"><code>dense</code> (pad=3584, gc)</td>
+              <td>1 / 16</td>
+              <td>85.74</td>
+              <td>29.29</td>
+              <td>22.60</td>
+              <td>6.53</td>
+              <td>22.3%</td>
+              <td>0.55</td>
+              <td>1,830.7</td>
+              <td>0.66</td>
+              <td>1.4305 → 1.0878</td>
+              <td>-</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_av6cam_hf_flash_mb1_gbs16</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>hf_flash</code></td>
+              <td>1 / 16</td>
+              <td>6.28</td>
+              <td>5.50</td>
+              <td>5.36</td>
+              <td>0.07</td>
+              <td>1.3%</td>
+              <td class="strong">2.91</td>
+              <td>344.0</td>
+              <td class="strong">2.93</td>
+              <td>1.4316 → 1.0888</td>
+              <td>65.1 / 68.5</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_av6cam_hf_flash_mb1_gbs64</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>hf_flash</code></td>
+              <td>1 / 64</td>
+              <td>22.76</td>
+              <td>22.29</td>
+              <td>21.90</td>
+              <td>0.07</td>
+              <td>0.3%</td>
+              <td>2.87</td>
+              <td>348.4</td>
+              <td>2.87</td>
+              <td>1.3870 → 1.3094</td>
+              <td>65.1 / 70.3</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_av6cam_dense_sdpa_pad3584_mb1_gbs16</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>dense</code> (pad=3584)</td>
+              <td>1 / 16</td>
+              <td>6.68</td>
+              <td>6.15</td>
+              <td>5.97</td>
+              <td>0.07</td>
+              <td>1.2%</td>
+              <td>2.60</td>
+              <td>384.6</td>
+              <td>2.62</td>
+              <td>1.4310 → 1.0853</td>
+              <td>61.5 / 65.2</td>
+            </tr>
+            <tr>
+              <td class="mono">h100_80g_av6cam_dense_sdpa_pad3584_mb2_gc_gbs16</td>
+              <td class="left"><span class="badge badge-h100">Strict H100 80GB</span></td>
+              <td class="left"><code>dense</code> (pad=3584, gc)</td>
+              <td>2 / 16</td>
+              <td>8.60</td>
+              <td>8.35</td>
+              <td>8.20</td>
+              <td>0.07</td>
+              <td>0.9%</td>
+              <td>1.92</td>
+              <td>521.9</td>
+              <td>1.93</td>
+              <td>1.5022 → 1.0543</td>
+              <td>49.8 / 50.2</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">
+        <strong>Joint Loss Component Parity (Official <code>GBS=64</code>):</strong>
+        Total loss TPU <code>1.386132 → 1.309521</code> vs H100 <code>1.387046 → 1.309386</code> (<strong>final diff 0.000135</strong>, max_abs <code>0.000914</code>);
+        VLM CE <code>1.100102 → 1.034750</code> vs <code>1.100622 → 1.035421</code> (final diff <code>0.000671</code>);
+        Expert FM MSE <code>0.286030 → 0.274771</code> vs <code>0.286424 → 0.273965</code> (final diff <code>0.000806</code>).
+        <strong>Empirical Amortization Check (<code>GBS=16 → 64</code>):</strong> TPU predicts <code>0.85</code> vs measured <code>0.87 samp/s</code> (<code>-3.0%</code>); H100 predicts <code>2.93</code> (<code>2.9344</code>) vs measured <code>2.87 samp/s</code> (<code>+2.2%</code>).
+      </p>
+
+      <figure>
+        <img src="charts/av6cam_loss_curves.png" alt="6-Camera AV joint SFT loss curves across Cloud TPU v6e-1 and strict Modal H100 80GB">
+        <figcaption>
+          <strong>Figure 3 — 6-Camera AV Exact Convergence Parity.</strong> Compiled TPU v6e-1 and strict H100 80GB <code>hf_flash</code> are visually indistinguishable across both <code>GBS=16</code> (final <code>1.0886</code> vs <code>1.0888</code>, diff <code>0.000213</code>) and official <code>GBS=64</code> (final <code>1.3095</code> vs <code>1.3094</code>, diff <code>0.000135</code>).
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Section 4: TPU Engineering Lessons -->
+    <section id="engineering">
+      <h2>4. Memory &amp; Systems Engineering (32 GB TPU v6e-1 vs 80 GB H100)</h2>
+      <p>
+        Training real 2.6B multimodal VLAs on a single 32 GB Cloud TPU v6e-1 (<code>vllm/vllm-torchtpu:v0.32.0</code>,
+        <code>torch 2.13.0+cpu</code>, <code>libtpu 0.0.50</code>) required six concrete systems optimizations that unlocked both
+        1-Cam Robotics and 6-Cam AV on one chip:
+      </p>
+
+      <div class="eng-grid">
+        <div class="eng-card">
+          <div class="eng-num">Lesson 01 · Vision Op Bridge</div>
+          <h4>Antialiased Bilinear FP32 CPU Bridge</h4>
+          <p>
+            SigLIP2's positional embedding resize calls <code>F.interpolate(..., antialias=True)</code>, which lacks
+            <code>aten::_upsample_bilinear2d_aa.out</code> on TorchTPU and lacks a BF16 kernel on PyTorch CPU. Bridging the ~3 MB
+            table via CPU FP32 (<code>input.to("cpu", float32) → interpolate → TPU BF16</code>) resolves it cleanly with negligible cost.
+          </p>
+        </div>
+        <div class="eng-card">
+          <div class="eng-num">Lesson 02 · XLA-Native AV Ops</div>
+          <h4><code>logspace</code> Init &amp; Static CE / Gather</h4>
+          <p>
+            <code>Alpamayo2-Edge</code> hit <code>aten::logspace.out</code> during FP32 Fourier buffer init on TPU; computing
+            <code>torch.logspace</code> on CPU before <code>.to(tpu)</code> fixed it. Replacing <code>F.cross_entropy(ignore_index=-100)</code>
+            with pure <code>log_softmax + gather</code> and <code>position_ids.gather</code> kept the graph 100% static XLA.
+          </p>
+        </div>
+        <div class="eng-card">
+          <div class="eng-num">Lesson 03 · Dual Grad Checkpointing</div>
+          <h4>Vision + LLM + Expert GC &amp; Detached KV</h4>
+          <p>
+            Without checkpointing the 27-layer SigLIP2 ViT, Robotics <code>mb4_gc</code> missed 32 GB HBM by just <strong>7 MB</strong>.
+            Checkpointing ViT + all 28 LLM layers + expert while exporting detached <code>(k, v)</code> caches (which native HF forbids in
+            joint mode) plus slicing <code>lm_head</code> on the static right tail (<code>sup_tail=256</code>, saving 3.4 GiB even on H100)
+            unlocked both Robotics <code>MB=4</code> and 6-Cam AV <code>MB=1</code> on 1 chip.
+          </p>
+        </div>
+        <div class="eng-card">
+          <div class="eng-num">Lesson 04 · Host Optimizer</div>
+          <h4>Flat-Packed <code>HostMasterAdamW</code></h4>
+          <p>
+            Keeping FP32 master weights &amp; moments in host RAM while streaming BF16 grads/weights over PCIe fits a 2.65B VLA in 32 GB HBM.
+            Packing the 3 LR groups into contiguous CPU FP32 buffers with chunked BF16 transfers and <code>foreach=False</code> cut
+            <code>opt_s</code> from <code>7.49s → 5.34–6.65s</code> (<code>d2h ~1.6–2.2s</code>, <code>adam ~2.2–2.4s</code>, <code>h2d ~1.3–1.9s</code>) — only <strong>8.3%</strong> of step time on 6-Cam AV <code>GBS=64</code>.
+          </p>
+        </div>
+        <div class="eng-card">
+          <div class="eng-num">Lesson 05 · XLA Compilation</div>
+          <h4><code>torch.compile(backend="tpu")</code></h4>
+          <p>
+            Eager TorchTPU dispatches ~420–432 compilations and >1M XLA ops. Compiling the static backbone+expert core with
+            <code>dynamic=False</code> cut compilations to <strong>165</strong> (Robotics) and <strong>219–227</strong> (6-Cam AV, 99.9% cache hit),
+            delivering <strong>+32.7%</strong> fwd+bwd speedup on 6-Cam AV (<code>22.60s → 17.04s</code>) and <strong>+12.9%</strong> on Robotics after a one-time 111–171s compile.
+          </p>
+        </div>
+        <div class="eng-card">
+          <div class="eng-num">Lesson 06 · 32 GB HBM Limits</div>
+          <h4>Exact Single-Chip Memory Boundaries</h4>
+          <p>
+            On 1-Cam Robotics, <code>mb4_gc_compile</code> compiled cleanly (196 graphs) but failed at load (8.78 GiB contiguous reservation
+            vs 1.41 GiB reservable); <code>mb8_gc</code> OOM'd (324.7 MiB vs 71.6 MiB free). On 6-Cam AV, <code>mb2_gc</code> (23,136 patches,
+            2×3,584 tokens) missed 32 GB HBM by just <strong>17.5 MiB</strong> (190.19 MiB requested vs 172.69 MiB free).
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Methodology, Transparency, Caveats & Reproduce -->
+    <section id="methodology">
+      <h2>5. Hardware Transparency, Methodology &amp; Reproduce</h2>
+
+      <div class="callout terra">
+        <div class="callout-title">Hardware Transparency: Modal <code>gpu="H100"</code> vs Strict <code>gpu="H100!"</code></div>
+        <p>
+          During initial Robotics benchmarking, Modal's default <code>gpu="H100"</code> transparently provisioned
+          <strong><code>NVIDIA H200</code></strong> (141 GB HBM3e). All primary GPU benchmarks in both 1-Cam Robotics and 6-Cam AV
+          therefore use strict <code>gpu="H100!"</code> verified as <code>NVIDIA H100 80GB HBM3</code>, and the 3 auto-upgraded H200 runs
+          are quarantined in their own bucket. On compute-bound Robotics <code>packed_flash</code>, strict H100 and H200 perform virtually
+          identically (10.06 vs 10.10 samp/s), while H200's extra HBM permitted <code>MB=8, pad=2048</code> (83.8 GiB reserved) which would
+          OOM on 80 GB H100.
+        </p>
+      </div>
+
+      <h3>Conservative Amortized-Optimizer Projection Formula</h3>
+      <p>
+        We never conflate raw measured throughput with projected official-GBS throughput. When projecting from a smaller benchmark
+        <code>measured_GBS</code> to an official recipe <code>target_GBS</code> (<code>1024</code> for Robotics, <code>64</code> for AV),
+        we conservatively use <code>max(steady_step_s - steady_opt_s, steady_fwd_bwd_s + steady_data_s)</code> so median non-linearity
+        cannot undercount per-sample compute:
+      </p>
+      <pre><code>non_opt_s = max(steady_step_s - steady_opt_s, steady_fwd_bwd_s + steady_data_s)
+projected_step_s(target_GBS) = (target_GBS / measured_GBS) * non_opt_s + steady_opt_s
+projected_samp_per_s(target_GBS) = target_GBS / projected_step_s(target_GBS)</code></pre>
+
+      <h3>Caveats &amp; Multi-Chip Scaling Path</h3>
+      <ul class="clean-list">
+        <li>
+          <strong>Single-chip wall-clock throughput:</strong> On 1× chip, TPU v6e-1 runs at <code>0.16×–0.23×</code> of 1× H100 80GB on
+          1-Cam Robotics and <code>0.30×</code> on 6-Cam AV (<code>0.34×</code> same-algorithm Dense SDPA). Scaling to <code>v6e-4</code> or
+          <code>v6e-8</code> with DP/FSDP recovers wall-clock parity while sharding FP32 optimizer state into HBM (eliminating
+          <code>HostMasterAdamW</code> PCIe overhead altogether).
+        </li>
+        <li>
+          <strong>One-time XLA compilation:</strong> <code>torch.compile(backend="tpu")</code> adds a one-time 111–171s first-step compile
+          (persisted via <code>TORCH_TPU_COMPILATION_CACHE_DIR</code>), amortized to &lt;0.5% over multi-hour SFT runs.
+        </li>
+        <li>
+          <strong>Procedural datasets:</strong> Both tasks use deterministic procedural episodes matching exact Unitree G1 (1280×720, 8-frame)
+          and 6-camera AV (22-frame, 2,892 visual tokens, 64-step unicycle) tensor shapes and token budgets, eliminating gated dataset dependencies.
+        </li>
+      </ul>
+
+      <h3>Reproduce Everything</h3>
+      <pre><code><span class="code-comment"># 1. Strict Modal H100 80GB benchmarks (gpu="H100!")</span>
+modal run scripts/modal_train.py --suite strict_h100      <span class="code-comment"># 1-Camera Robotics</span>
+modal run scripts/modal_train_av.py --suite strict_h100   <span class="code-comment"># 6-Camera AV</span>
+
+<span class="code-comment"># 2. Modal default H100 suite (note: may transparently serve H200)</span>
+modal run scripts/modal_train.py --suite all
+
+<span class="code-comment"># 3. GCP Cloud TPU v6e-1 benchmarks (project: tpu-builders-509006, auto-delete trap)</span>
+ALLOW_CREATE=1 bash scripts/tpu_run.sh                    <span class="code-comment"># 1-Camera Robotics</span>
+ALLOW_CREATE=1 bash scripts/tpu_av_run.sh                 <span class="code-comment"># 6-Camera AV</span>
+
+<span class="code-comment"># 4. Regenerate report.md and all 5 PNG charts from results/*.json</span>
+PYTHONPATH=src python3 -m a2e_bench.analyze --results-dir results
+
+<span class="code-comment"># 5. Run all 16 unit tests (Robotics, AV, pricing, and multi-task analysis)</span>
+PYTHONPATH=src python3 -m pytest -v tests/test_bench.py tests/test_av.py</code></pre>
+
+      <!-- Collapsible Reference Cost Appendix -->
+      <details class="appendix" id="cost-appendix">
+        <summary>Reference Cost Sensitivity Appendix (Nov 2026 list rates — prices change frequently)</summary>
+        <div class="appendix-body">
+          <p>
+            Cloud hardware pricing changes frequently across regions, commitments, and spot availability. To make the throughput numbers
+            above easy to translate into your own rates (<code>$/1k samples = hourly_rate / (samp_per_s × 3.6)</code>), below is a reference
+            snapshot using Nov 2026 GCP TPU v6e list tiers (<code>us-east1</code>/<code>us-east5</code>) and Modal H100 list rates
+            (<code>$3.9492/h</code> GPU-only; <code>$4.8380/h</code> for 8 vCPU + 64 GiB RAM container; exact ratio <code>1.23×</code>).
+          </p>
+
+          <h3>1-Camera Robotics (Full SFT = 2,048,000 samples · Raw 1.67 / Proj 2.38 vs H100 10.24 / 10.46 samp/s)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform &amp; List Tier</th>
+                  <th>$/hr</th>
+                  <th>Raw $/1k</th>
+                  <th>Raw 2.048M ($)</th>
+                  <th>Proj GBS=1024 $/1k</th>
+                  <th>Proj 2.048M (hrs / $)</th>
+                  <th class="left">Proj Ratio vs H100 GPU-only</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="row-highlight">
+                  <td class="strong">TPU v6e-1 — Spot</td>
+                  <td>$0.6710</td>
+                  <td>$0.1113</td>
+                  <td>$228</td>
+                  <td class="win">$0.0783</td>
+                  <td>238.9 h / $160</td>
+                  <td class="left win">0.75× (25% cheaper; 39% vs Ctr)</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — 3-year CUD</td>
+                  <td>$1.2200</td>
+                  <td>$0.2024</td>
+                  <td>$414</td>
+                  <td>$0.1423</td>
+                  <td>238.9 h / $291</td>
+                  <td class="left">1.36×</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — Flex-start / DWS</td>
+                  <td>$1.3500</td>
+                  <td>$0.2239</td>
+                  <td>$459</td>
+                  <td>$0.1575</td>
+                  <td>238.9 h / $322</td>
+                  <td class="left">1.50×</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — 1-year CUD</td>
+                  <td>$1.8900</td>
+                  <td>$0.3135</td>
+                  <td>$642</td>
+                  <td>$0.2205</td>
+                  <td>238.9 h / $451</td>
+                  <td class="left">2.10×</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — On-demand</td>
+                  <td>$2.7000</td>
+                  <td>$0.4478</td>
+                  <td>$917</td>
+                  <td>$0.3149</td>
+                  <td>238.9 h / $645</td>
+                  <td class="left">3.00×</td>
+                </tr>
+                <tr>
+                  <td class="strong">Strict Modal H100 80GB — GPU only</td>
+                  <td>$3.9492</td>
+                  <td>$0.1072</td>
+                  <td>$219</td>
+                  <td class="strong">$0.1049</td>
+                  <td>54.4 h / $215</td>
+                  <td class="left">1.00× (baseline)</td>
+                </tr>
+                <tr>
+                  <td>Strict Modal H100 80GB — Container (8c/64G)</td>
+                  <td>$4.8380</td>
+                  <td>$0.1313</td>
+                  <td>$269</td>
+                  <td>$0.1285</td>
+                  <td>54.4 h / $263</td>
+                  <td class="left">1.23×</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>6-Camera AV (Official GBS=64 · Direct TPU 0.8723 vs H100 2.9071 raw / 2.9344 proj / 2.8707 direct GBS=64)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform &amp; List Tier</th>
+                  <th>$/hr</th>
+                  <th>Raw $/1k</th>
+                  <th>Raw 2.048M ($)</th>
+                  <th>Proj GBS=64 $/1k</th>
+                  <th>Proj 2.048M (hrs / $)</th>
+                  <th class="left">Raw Ratio vs H100 GPU-only</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="row-highlight">
+                  <td class="strong">TPU v6e-1 — Spot</td>
+                  <td>$0.6710</td>
+                  <td class="win">$0.2137</td>
+                  <td>$438</td>
+                  <td class="win">$0.2137</td>
+                  <td>652.2 h / $438</td>
+                  <td class="left win">0.57× (43% cheaper; 54% vs Ctr)</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — 3-year CUD</td>
+                  <td>$1.2200</td>
+                  <td>$0.3885</td>
+                  <td>$796</td>
+                  <td>$0.3885</td>
+                  <td>652.2 h / $796</td>
+                  <td class="left">1.03× (16% cheaper vs Ctr)</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — Flex-start / DWS</td>
+                  <td>$1.3500</td>
+                  <td>$0.4299</td>
+                  <td>$880</td>
+                  <td>$0.4299</td>
+                  <td>652.2 h / $880</td>
+                  <td class="left">1.14× (7% cheaper vs Ctr)</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — 1-year CUD</td>
+                  <td>$1.8900</td>
+                  <td>$0.6019</td>
+                  <td>$1,233</td>
+                  <td>$0.6019</td>
+                  <td>652.2 h / $1,233</td>
+                  <td class="left">1.59×</td>
+                </tr>
+                <tr>
+                  <td>TPU v6e-1 — On-demand</td>
+                  <td>$2.7000</td>
+                  <td>$0.8598</td>
+                  <td>$1,761</td>
+                  <td>$0.8598</td>
+                  <td>652.2 h / $1,761</td>
+                  <td class="left">2.28×</td>
+                </tr>
+                <tr>
+                  <td class="strong">Strict Modal H100 80GB — GPU only</td>
+                  <td>$3.9492</td>
+                  <td class="strong">$0.3774</td>
+                  <td>$773</td>
+                  <td class="strong">$0.3738</td>
+                  <td>193.9 h / $766</td>
+                  <td class="left">1.00× (baseline)</td>
+                </tr>
+                <tr>
+                  <td>Strict Modal H100 80GB — Container (8c/64G)</td>
+                  <td>$4.8380</td>
+                  <td>$0.4623</td>
+                  <td>$947</td>
+                  <td>$0.4580</td>
+                  <td>193.9 h / $938</td>
+                  <td class="left">1.23×</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <figure>
+            <img src="charts/cost_comparison.png" alt="Reference Nov 2026 list-rate cost sensitivity chart for 1-Camera Robotics">
+            <figcaption><strong>Appendix Figure A1 — 1-Camera Robotics Reference Cost Sensitivity</strong> (Nov 2026 list rates).</figcaption>
+          </figure>
+          <figure>
+            <img src="charts/av6cam_cost_comparison.png" alt="Reference Nov 2026 list-rate cost sensitivity chart for 6-Camera AV">
+            <figcaption><strong>Appendix Figure A2 — 6-Camera AV Reference Cost Sensitivity</strong> (Nov 2026 list rates).</figcaption>
+          </figure>
+        </div>
+      </details>
+    </section>
+
+    <footer>
+      <div>
+        <strong>TPU Builders Study</strong> · Pinned models:
+        <code>nvidia/Alpamayo2-Edge-Robotics@633166207f03</code> &amp;
+        <code>nvidia/Alpamayo2-Edge@b92b6aa326bd</code> · Apache-2.0
+      </div>
+      <div>
+        <a href="https://github.com/ykirpichev/alpamayo2-tpu-vs-h100" target="_blank" rel="noopener">GitHub Repo</a> ·
+        <a href="https://ykirpichev.github.io/" target="_blank" rel="noopener">More Studies</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const buttons = document.querySelectorAll('.filter-btn');
+      const panels = document.querySelectorAll('.task-panel');
+      buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-filter');
+          buttons.forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          panels.forEach((panel) => {
+            const task = panel.getAttribute('data-task');
+            const show = mode === 'all' || mode === task;
+            panel.classList.toggle('is-hidden', !show);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

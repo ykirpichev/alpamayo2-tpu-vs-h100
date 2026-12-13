@@ -27,10 +27,10 @@ cleanup() {
   if [ -n "$CREATED" ] && [ -n "$CHOSEN_ZONE" ]; then
     log "Pulling results from $NAME ($CHOSEN_ZONE)..."
     mkdir -p "$HERE/results"
-    timeout 180 gcloud compute ssh "$NAME" --zone="$CHOSEN_ZONE" $G \
+    gcloud compute ssh "$NAME" --zone="$CHOSEN_ZONE" $G \
       --command 'tar czf - -C ~/a2e-results . 2>/dev/null || true' \
       | tar xzf - -C "$HERE/results" 2>/dev/null || true
-    timeout 60 gcloud compute ssh "$NAME" --zone="$CHOSEN_ZONE" $G \
+    gcloud compute ssh "$NAME" --zone="$CHOSEN_ZONE" $G \
       --command 'cat ~/a2e-remote.log 2>/dev/null || true' > "$HERE/results/tpu_remote.log" 2>/dev/null || true
     log "Deleting VM $NAME in $CHOSEN_ZONE..."
     for i in 1 2 3 4; do
@@ -68,7 +68,7 @@ for z in $ZONES; do
     --machine-type="$MACHINE_TYPE" $PFLAGS --instance-termination-action=DELETE \
     --image-family=ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e \
     --image-project=ubuntu-os-accelerator-images \
-    --boot-disk-size=150GB --scopes=cloud-platform --labels=owner=a2e-bench; then
+    --boot-disk-size=200GB --scopes=cloud-platform --labels=owner=a2e-bench; then
     CREATED=1
     CHOSEN_ZONE="$z"
     log "Created $NAME in $CHOSEN_ZONE!"
@@ -88,7 +88,7 @@ for i in $(seq 1 30); do
 done
 
 log "Uploading repo to $NAME..."
-tar czf - -C "$HERE" src scripts pyproject.toml | \
+COPYFILE_DISABLE=1 tar czf - -C "$HERE" src scripts pyproject.toml | \
   gcloud compute ssh "$NAME" --zone="$CHOSEN_ZONE" $G --command 'mkdir -p ~/repo && tar xzf - -C ~/repo'
 
 log "Starting scripts/tpu_remote.sh..."
